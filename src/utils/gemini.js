@@ -171,6 +171,60 @@ Only return valid JSON. Do not write any explanations or markdown.`;
 }
 
 /**
+ * Generate a response for the in-app mental health companion.
+ * The caller passes only redacted user text so crisis content is not sent twice.
+ */
+export async function chatWithCompanion(message, topic, targetLang, history = []) {
+  if (!message || !message.trim()) {
+    return { response: "I'm here to listen. What would you like to share?" };
+  }
+
+  const fallback = createCompanionFallback(message, topic);
+  if (!API_KEY) {
+    console.log("[Gemini] API Key missing, using local AI companion fallback.");
+    return { response: fallback };
+  }
+
+  try {
+    const recentHistory = history
+      .filter((item) => item?.text)
+      .slice(-6)
+      .map((item) => `${item.sender === 'ai' ? 'Assistant' : 'User'}: ${item.text}`)
+      .join('\n');
+
+    const companionPrompt = `You are SafeSpeak, a warm, non-judgmental mental health support companion.
+This is supportive conversation, not diagnosis, emergency care, or a replacement for a licensed professional.
+The user's selected topic is: ${topic || 'general emotional wellbeing'}.
+Respond in ${targetLang || 'English'} unless the user clearly asks for another language.
+Use plain, natural language. Validate feelings, ask at most one gentle follow-up question, and offer one practical coping step when useful.
+Never shame, diagnose, promise confidentiality beyond this app, or give medication or medical dosage instructions.
+If the user may be in immediate danger, encourage contacting local emergency services or a crisis helpline now.
+
+Recent conversation:
+${recentHistory || '(none)'}
+
+User: ${message}
+
+Return only valid JSON matching this schema:
+{"response": "your concise, empathetic response"}`;
+
+    const result = JSON.parse(await callGemini(companionPrompt, true));
+    return {
+      response: typeof result.response === 'string' && result.response.trim()
+        ? result.response.trim()
+        : fallback
+    };
+  } catch (err) {
+    console.error("[Gemini] Companion API call failed, using local fallback:", err);
+    return { response: fallback };
+  }
+}
+
+function createCompanionFallback(message, topic) {
+  return `Thank you for sharing that with me. What you are feeling around ${topic || 'this'} matters. Try taking one slow breath and naming five things you can see. What feels hardest right now?`;
+}
+
+/**
  * Graceful fallback simulation generator if API Key is not set or network fails
  */
 function simulateLocalTranslation(text, targetLang) {

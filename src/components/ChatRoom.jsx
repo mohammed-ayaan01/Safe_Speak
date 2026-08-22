@@ -4,7 +4,7 @@ import {
   Bot, User, RefreshCw, AlertCircle, PhoneCall, Heart, 
   CheckCheck, Languages, Lock, MessageSquare, Info, X
 } from 'lucide-react';
-import { checkMessageSafety, translateMessage } from '../utils/gemini';
+import { checkMessageSafety, chatWithCompanion, translateMessage } from '../utils/gemini';
 
 export default function ChatRoom({ session, onLeaveSession }) {
   const [activeTab, setActiveTab] = useState('peer'); // 'peer' | 'ai'
@@ -286,30 +286,25 @@ export default function ChatRoom({ session, onLeaveSession }) {
       };
       setAiMessages((prev) => [...prev, userAiMsg]);
 
-      // Simulate AI Assistant response
+      // Ask Gemini for a contextual companion response, with a local fallback.
       setIsTyping(true);
-      setTimeout(() => {
-        setIsTyping(false);
-        const aiResponse = generateAiResponse(finalInputText, session?.topic, activeLang);
-        setAiMessages((prev) => [...prev, aiResponse]);
-      }, 1600);
+      const companionRes = await chatWithCompanion(
+        finalInputText,
+        session?.topic,
+        activeLang,
+        aiMessages
+      );
+      setIsTyping(false);
+      setAiMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 2,
+          sender: 'ai',
+          text: companionRes.response,
+          time: 'Just now'
+        }
+      ]);
     }
-  };
-
-  const generateAiResponse = (query, topic, lang) => {
-    return {
-      id: Date.now() + 2,
-      sender: 'ai',
-      text: `Thank you for sharing that openly. What you are experiencing with ${topic || 'this issue'} is valid and more common than you think. 🌿 
-      
-Here is a quick grounding exercise you can try right now:
-1. Inhale deeply for 4 seconds through your nose.
-2. Hold gently for 4 seconds.
-3. Exhale slowly through your mouth for 6 seconds.
-
-Remember, you are safe here. Would you like to explore why this feeling was triggered today, or prefer a short guided relaxation?`,
-      time: 'Just now'
-    };
   };
 
   const handlePlayVoice = (id) => {
