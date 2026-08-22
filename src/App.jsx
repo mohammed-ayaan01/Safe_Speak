@@ -10,9 +10,10 @@ import GetStartedModal from './components/GetStartedModal';
 import CrisisHelplineBanner from './components/CrisisHelplineBanner';
 import Footer from './components/Footer';
 import ChatRoom from './components/ChatRoom';
+import PeerSelection from './components/PeerSelection';
 
 export default function App() {
-  const [currentView, setCurrentView] = useState('landing'); // 'landing' | 'chat'
+  const [currentView, setCurrentView] = useState('landing'); // 'landing' | 'select-peer' | 'chat'
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [initialTopic, setInitialTopic] = useState('Stress & Anxiety');
   const [selectedLang, setSelectedLang] = useState('en');
@@ -29,8 +30,28 @@ export default function App() {
 
   const handleConfirmStartChat = (sessionData) => {
     setActiveSession(sessionData);
+    setCurrentView('select-peer');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSelectPeer = (peer) => {
+    setActiveSession((prev) => ({
+      ...prev,
+      peerLanguage: peer.language,
+      matchedPeer: {
+        alias: peer.alias,
+        language: peer.language,
+        emoji: peer.emoji,
+        quote: peer.quote,
+      },
+    }));
     setCurrentView('chat');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleBackFromSelection = () => {
+    setCurrentView('landing');
+    setIsModalOpen(true);
   };
 
   const handleLeaveSession = () => {
@@ -50,8 +71,17 @@ export default function App() {
           session={activeSession} 
           onLeaveSession={handleLeaveSession} 
         />
+      ) : currentView === 'select-peer' && activeSession ? (
+        /* 2. If user is selecting from peers */
+        <PeerSelection
+          userTopic={activeSession.topic}
+          userLang={activeSession.language}
+          userAlias={activeSession.alias}
+          onBack={handleBackFromSelection}
+          onSelectPeer={handleSelectPeer}
+        />
       ) : (
-        /* 2. Landing Page View */
+        /* 3. Landing Page View */
         <>
           {/* Animated slow fluid wave background (oorwin.ai inspired) */}
           <WaveBackground />
@@ -116,3 +146,4 @@ export default function App() {
     </div>
   );
 }
+

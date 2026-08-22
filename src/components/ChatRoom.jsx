@@ -4,6 +4,7 @@ import {
   Bot, User, RefreshCw, AlertCircle, PhoneCall, Heart, 
   CheckCheck, Languages, Lock, MessageSquare, Info, X
 } from 'lucide-react';
+import { checkMessageSafety, translateMessage } from '../utils/gemini';
 
 export default function ChatRoom({ session, onLeaveSession }) {
   const [activeTab, setActiveTab] = useState('peer'); // 'peer' | 'ai'
@@ -16,8 +17,10 @@ export default function ChatRoom({ session, onLeaveSession }) {
   const [showSosModal, setShowSosModal] = useState(false);
   const [activeLang, setActiveLang] = useState(session?.language || 'Hindi');
   const [playingAudioId, setPlayingAudioId] = useState(null);
+  const [wsConnected, setWsConnected] = useState(false);
 
   const messagesEndRef = useRef(null);
+  const socketRef = useRef(null);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -71,6 +74,122 @@ export default function ChatRoom({ session, onLeaveSession }) {
     return () => clearInterval(interval);
   }, [isRecording]);
 
+  // WebSocket connection management
+  useEffect(() => {
+    const wsUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:8080';
+    console.log(`[WebSocket] Trying to connect to ${wsUrl}...`);
+    
+    let socket;
+    try {
+      socket = new WebSocket(wsUrl);
+      socketRef.current = socket;
+
+      socket.onopen = () => {
+        console.log("[WebSocket] Connection established.");
+        setWsConnected(true);
+        socket.send(JSON.stringify({
+          type: 'join',
+          alias: session?.alias,
+          topic: session?.topic,
+          language: activeLang
+        }));
+      };
+
+      socket.onmessage = async (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          console.log("[WebSocket] Message received:", data);
+
+          if (data.type === 'chat') {
+            // Check safety of peer message
+            const safetyRes = await checkMessageSafety(data.text);
+            const verifiedText = safetyRes.redactedText;
+
+            // Translate incoming peer message to user's language using Gemini
+            let translated = verifiedText;
+            if (data.language !== activeLang) {
+              const translationRes = await translateMessage(verifiedText, activeLang);
+              translated = translationRes.translatedText;
+            }
+
+            setPeerMessages((prev) => [
+              ...prev,
+              {
+                id: data.id || Date.now(),
+                sender: 'peer',
+                senderAlias: data.senderAlias || session?.matchedPeer?.alias || 'Peer',
+                originalText: verifiedText,
+                originalLang: data.language,
+                translatedText: translated,
+                translatedLang: activeLang,
+                time: 'Just now'
+              }
+            ]);
+          }
+        } catch (err) {
+          console.error("[WebSocket] Error processing message:", err);
+        }
+      };
+
+      socket.onclose = () => {
+        console.log("[WebSocket] Connection closed.");
+        setWsConnected(false);
+      };
+
+      socket.onerror = (err) => {
+        console.warn("[WebSocket] Error occurred. Falling back to local simulation.", err);
+        setWsConnected(false);
+      };
+    } catch (e) {
+      console.warn("[WebSocket] Connection failed. Using local simulation.", e);
+      setWsConnected(false);
+    }
+
+    return () => {
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.close();
+      }
+    };
+  }, [session, activeLang]);
+
+  // Topic replies helper for local simulation fallback
+  const getSimulatedPeerText = (topic, lang) => {
+    const replies = {
+      'Stress & Anxiety': {
+        Telugu: 'నేను అర్థం చేసుకోగలను. కొన్నిసార్లు ఊపిరి పీల్చుకోవడం కూడా కష్టంగా అనిపిస్తుంది. మీరు ఒంటరిగా లేరు.',
+        Hindi: 'मैं समझ सकता हूँ। कभी-कभी साँस लेना भी भारी लगता है। आप अकेले नहीं हैं, हम सब मिलकर सामना करेंगे।',
+        English: 'I completely understand. Sometimes even breathing feels heavy. You are not alone, we are in this together.'
+      },
+      'Body Image & Dysmorphia': {
+        Telugu: 'మనం సోషల్ మీడియాలో చూసేది నిజం కాదు. మనల్ని మనం ప్రేమించుకోవడం ముఖ్యం.',
+        Hindi: 'सोशल मीडिया पर जो दिखता है वह सच नहीं है। हमें खुद से प्यार करना सीखना होगा।',
+        English: 'What we see on social media isn\'t real. We have to learn to be gentle and love ourselves.'
+      },
+      'Addiction & Relapse Recovery': {
+        Telugu: 'ప్రతి రోజు ఒక కొత్త అవకాశం. ఆశ కోల్పోకండి, మనం దీనిని దాటగలం.',
+        Hindi: 'हर दिन एक नई शुरुआत है। हिम्मत मत हारो, हम इससे जरूर बाहर निकलेंगे।',
+        English: 'Every single day is a fresh start. Don\'t lose hope, we can beat this craving loop.'
+      },
+      'Loneliness & Depression': {
+        Telugu: 'నాతో మాట్లాడినందుకు ధన్యవాదాలు. ఇక్కడ ఒంటరితనం లేదు, నేను మీతో ఉన్నాను.',
+        Hindi: 'मुझसे बात करने के लिए धन्यवाद। आप यहाँ अकेले नहीं हैं, मैं आपके साथ हूँ।',
+        English: 'Thank you for sharing. You are not alone here, I am listening to you.'
+      },
+      'Family & Relationship Pressure': {
+        Telugu: 'కుటుంబ ఒత్తిడి తట్టుకోవడం చాలా కష్టం. మీ పరిమితులను కాపాడుకోండి.',
+        Hindi: 'परिवार का दबाव झेलना बहुत कठिन होता है। अपनी सीमाओं को बनाए रखना सीखें।',
+        English: 'Dealing with family pressure is exhausting. Remember to set your boundaries gently.'
+      },
+      'Confidential Health Questions': {
+        Telugu: 'ఇది పూర్తిగా సురక్షితమైన స్థలం. మీ ప్రశ్నలను నిస్సందేహంగా అడగండి.',
+        Hindi: 'यह पूरी तरह से सुरक्षित जगह है। अपनी बातें बिना किसी हिचकिचाहट के साझा करें।',
+        English: 'This is a completely safe space. Feel free to share your concerns without hesitation.'
+      }
+    };
+    const topicReplies = replies[topic] || replies['Stress & Anxiety'];
+    return topicReplies[lang] || topicReplies['English'];
+  };
+
   const handleToggleRecord = () => {
     if (!isRecording) {
       setIsRecording(true);
@@ -89,63 +208,80 @@ export default function ChatRoom({ session, onLeaveSession }) {
     }
   };
 
-  const handleSendMessage = () => {
+  const handleSendMessage = async () => {
     if (!inputText.trim()) return;
 
     const currentInput = inputText.trim();
     setInputText('');
 
+    // Perform Safety / Self-Harm check via Gemini
+    const safetyRes = await checkMessageSafety(currentInput);
+    const finalInputText = safetyRes.redactedText;
+
+    if (!safetyRes.isSafe || safetyRes.requiresHelpline) {
+      setShowSosModal(true);
+    }
+
     if (activeTab === 'peer') {
-      // 1. User message in Peer Chat
+      const peerLangName = session?.matchedPeer?.language || 'Telugu';
+
+      // Translate user's message to peer's language using Gemini
+      const translationRes = await translateMessage(finalInputText, peerLangName);
+      const translatedText = translationRes.translatedText;
+
       const newMsg = {
         id: Date.now(),
         sender: 'user',
         senderAlias: session?.alias || 'You',
-        originalText: currentInput,
+        originalText: finalInputText,
         originalLang: activeLang,
-        translatedText: `[Auto-Translated to Peer's Language]: ${currentInput}`,
-        translatedLang: session?.peerLanguage || 'Telugu',
+        translatedText: translatedText,
+        translatedLang: peerLangName,
         time: 'Just now',
       };
       setPeerMessages((prev) => [...prev, newMsg]);
 
-      // Simulate Peer responding with live translation
-      setIsTyping(true);
-      setTimeout(() => {
-        setIsTyping(false);
-        const peerReplies = [
-          {
-            original: 'మీరు చెప్పింది నేను పూర్తిగా అర్థం చేసుకోగలను. మీరు ఒంటరిగా లేరు, మనం కలిసి దీనిని అధిగమించవచ్చు.',
-            translated: 'मैं आपकी बात को पूरी तरह समझ सकता हूँ। आप बिल्कुल अकेले नहीं हैं, हम सब मिलकर इससे बाहर निकल सकते हैं।'
-          },
-          {
-            original: 'గతంలో నాకూ అలాగే అనిపించేది. రోజుకు 10 నిమిషాలు నడవడం నాకు చాలా తేలికగా అనిపించేలా చేసింది.',
-            translated: 'पहले मुझे भी ऐसा ही लगता था। दिन में 10 मिनट टहलने से मुझे काफी शांति महसूस होती है।'
-          }
-        ];
-        const randomReply = peerReplies[Math.floor(Math.random() * peerReplies.length)];
+      // Send via WebSockets if connected
+      if (wsConnected && socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
+        socketRef.current.send(JSON.stringify({
+          type: 'chat',
+          id: newMsg.id,
+          senderAlias: session?.alias || 'You',
+          language: activeLang,
+          text: finalInputText
+        }));
+      } else {
+        // Fallback simulated peer response
+        setIsTyping(true);
+        setTimeout(async () => {
+          setIsTyping(false);
+          const peerOriginalText = getSimulatedPeerText(session?.topic, peerLangName);
+          
+          // Translate peer's reply back to user's language using Gemini
+          const peerTranslation = await translateMessage(peerOriginalText, activeLang);
 
-        setPeerMessages((prev) => [
-          ...prev,
-          {
-            id: Date.now() + 1,
-            sender: 'peer',
-            senderAlias: session?.matchedPeer?.alias || 'Silent River #9103',
-            originalText: randomReply.original,
-            originalLang: 'Telugu',
-            translatedText: randomReply.translated,
-            translatedLang: activeLang,
-            time: 'Just now',
-          }
-        ]);
-      }, 2200);
+          setPeerMessages((prev) => [
+            ...prev,
+            {
+              id: Date.now() + 1,
+              sender: 'peer',
+              senderAlias: session?.matchedPeer?.alias || 'Silent River #9103',
+              originalText: peerOriginalText,
+              originalLang: peerLangName,
+              translatedText: peerTranslation.translatedText,
+              translatedLang: activeLang,
+              time: 'Just now',
+            }
+          ]);
+        }, 2200);
+      }
 
     } else {
       // 2. User message in AI Companion Chat
       const userAiMsg = {
         id: Date.now(),
         sender: 'user',
-        text: currentInput,
+        text: finalInputText,
         time: 'Just now',
       };
       setAiMessages((prev) => [...prev, userAiMsg]);
@@ -154,7 +290,7 @@ export default function ChatRoom({ session, onLeaveSession }) {
       setIsTyping(true);
       setTimeout(() => {
         setIsTyping(false);
-        const aiResponse = generateAiResponse(currentInput, session?.topic, activeLang);
+        const aiResponse = generateAiResponse(finalInputText, session?.topic, activeLang);
         setAiMessages((prev) => [...prev, aiResponse]);
       }, 1600);
     }
@@ -279,13 +415,23 @@ Remember, you are safe here. Would you like to explore why this feeling was trig
       <div className="flex-1 max-w-4xl w-full mx-auto p-4 sm:p-6 flex flex-col justify-between overflow-y-auto">
         
         {/* Top Info Banner inside Chat */}
-        <div className="bg-emerald-50/80 border border-emerald-200/80 rounded-2xl p-3 mb-6 text-center text-xs text-emerald-900 flex items-center justify-center gap-2 shadow-sm">
-          <Lock className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
-          <span>
-            {activeTab === 'peer' 
-              ? `Connected with ${session?.matchedPeer?.alias || 'Silent River #9103'} • Real-Time AI Cross-Translation Active (<40ms)`
-              : `SafeSpeak AI Companion Active • Empathetic Mental Health Support • Zero Judgment`}
-          </span>
+        <div className="bg-emerald-50/80 border border-emerald-200/80 rounded-2xl p-3 mb-6 text-center text-xs text-emerald-900 flex flex-col sm:flex-row items-center justify-center gap-2 shadow-sm">
+          <div className="flex items-center gap-1.5">
+            <Lock className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
+            <span>
+              {activeTab === 'peer' 
+                ? `Connected with ${session?.matchedPeer?.alias || 'Silent River #9103'} • Real-Time AI Cross-Translation Active`
+                : `SafeSpeak AI Companion Active • Empathetic Mental Health Support • Zero Judgment`}
+            </span>
+          </div>
+          {activeTab === 'peer' && (
+            <div className="flex items-center gap-1.5 sm:ml-2 sm:pl-2 sm:border-l border-emerald-200/80">
+              <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+              <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider">
+                {wsConnected ? 'WebSocket Connected' : 'Simulated Match'}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Messages List */}
