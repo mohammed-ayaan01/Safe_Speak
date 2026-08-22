@@ -15,7 +15,7 @@ export default function Footer() {
                 <HeartHandshake className="w-5 h-5" />
               </div>
               <span className="font-display text-xl font-extrabold text-white tracking-tight">
-                Aarogya<span className="text-emerald-500">Vani</span>
+                Safe<span className="text-emerald-500">Speak</span>
               </span>
             </div>
             
@@ -65,7 +65,7 @@ export default function Footer() {
         {/* Bottom Bar */}
         <div className="pt-8 border-t border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4">
           <p className="text-slate-500 text-[11px]">
-            © {new Date().getFullYear()} AarogyaVani (Speak Freely, Be Heard). All rights reserved. Peer support is not a replacement for medical diagnosis or clinical treatment.
+            © {new Date().getFullYear()} SafeSpeak (Speak Freely, Be Heard). All rights reserved. Peer support is not a replacement for medical diagnosis or clinical treatment.
           </p>
           <div className="flex items-center gap-2 text-[11px] text-slate-500">
             <span>Crafted with</span>

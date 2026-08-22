@@ -1,13 +1,22 @@
-import React, { useState } from 'react';
-import { X, ShieldCheck, Sparkles, CheckCircle2, User, Globe2, ArrowRight, RefreshCw, MessageSquare, Volume2 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, ShieldCheck, Sparkles, CheckCircle2, User, Globe2, ArrowRight, RefreshCw, MessageSquare, Volume2, Lock } from 'lucide-react';
 
-export default function GetStartedModal({ isOpen, onClose, initialTopic }) {
+export default function GetStartedModal({ isOpen, onClose, initialTopic, initialLang = 'Hindi', onConfirmStartChat }) {
   const [step, setStep] = useState(1);
   const [selectedTopic, setSelectedTopic] = useState(initialTopic || 'Stress & Anxiety');
-  const [selectedLang, setSelectedLang] = useState('Hindi');
+  const [selectedLang, setSelectedLang] = useState(initialLang);
   const [alias, setAlias] = useState('Calm Cedar #4092');
   const [isMatching, setIsMatching] = useState(false);
   const [matchedPeer, setMatchedPeer] = useState(null);
+
+  // Sync initial topic and lang
+  useEffect(() => {
+    if (initialTopic) setSelectedTopic(initialTopic);
+  }, [initialTopic]);
+
+  useEffect(() => {
+    if (initialLang) setSelectedLang(initialLang);
+  }, [initialLang]);
 
   if (!isOpen) return null;
 
@@ -21,13 +30,13 @@ export default function GetStartedModal({ isOpen, onClose, initialTopic }) {
   ];
 
   const languages = [
-    { name: 'Hindi', native: 'हिन्दी' },
-    { name: 'Telugu', native: 'తెలుగు' },
-    { name: 'Tamil', native: 'தமிழ்' },
-    { name: 'Hinglish', native: 'Hinglish' },
-    { name: 'Kannada', native: 'ಕನ್ನಡ' },
-    { name: 'Bengali', native: 'বাংলা' },
-    { name: 'English', native: 'English' }
+    { code: 'hi', name: 'Hindi', native: 'हिन्दी' },
+    { code: 'te', name: 'Telugu', native: 'తెలుగు' },
+    { code: 'ta', name: 'Tamil', native: 'தமிழ்' },
+    { code: 'hinglish', name: 'Hinglish', native: 'Hinglish' },
+    { code: 'kn', name: 'Kannada', native: 'ಕನ್ನಡ' },
+    { code: 'bn', name: 'Bengali', native: 'বাংলা' },
+    { code: 'en', name: 'English', native: 'English' }
   ];
 
   const aliases = [
@@ -36,7 +45,9 @@ export default function GetStartedModal({ isOpen, onClose, initialTopic }) {
     'Silent River #9103',
     'Amber Willow #3019',
     'Brave Sprout #5421',
-    'Silver Pine #7743'
+    'Silver Pine #7743',
+    'Emerald Peak #2081',
+    'Serene Mist #6154'
   ];
 
   const handleShuffleAlias = () => {
@@ -55,7 +66,22 @@ export default function GetStartedModal({ isOpen, onClose, initialTopic }) {
         status: 'Connected • Translating Live'
       });
       setStep(3);
-    }, 1800);
+    }, 1400);
+  };
+
+  const handleConfirmAndEnter = () => {
+    const sessionData = {
+      alias,
+      topic: selectedTopic,
+      language: selectedLang,
+      peerLanguage: 'Telugu (తెలుగు)',
+      matchedPeer: matchedPeer || {
+        alias: 'Silent River #9103',
+        language: 'Telugu (తెలుగు)'
+      }
+    };
+    onConfirmStartChat(sessionData);
+    onClose();
   };
 
   return (
@@ -85,7 +111,7 @@ export default function GetStartedModal({ isOpen, onClose, initialTopic }) {
           <p className="text-emerald-100 text-xs mt-1">
             {step === 1 && 'Zero tracking. No account or email needed.'}
             {step === 2 && 'You can speak in your mother tongue with full AI translation.'}
-            {step === 3 && 'Your safe conversation is ready.'}
+            {step === 3 && 'Confirm to enter the safe anonymous chat sanctuary.'}
           </p>
 
           {/* Step Indicator */}
@@ -218,7 +244,7 @@ export default function GetStartedModal({ isOpen, onClose, initialTopic }) {
             </div>
           )}
 
-          {/* STEP 3: Match Success & Ready to Chat */}
+          {/* STEP 3: Match Success & Confirm Button */}
           {step === 3 && matchedPeer && (
             <div className="text-center py-2 space-y-6">
               
@@ -248,18 +274,19 @@ export default function GetStartedModal({ isOpen, onClose, initialTopic }) {
                   <span className="text-slate-500">Real-time Translation:</span>
                   <span className="font-bold text-emerald-700">✓ Enabled (&lt; 40ms)</span>
                 </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">AI Assistant Backup:</span>
+                  <span className="font-bold text-teal-700">✓ 1-Click Available</span>
+                </div>
               </div>
 
               <div className="flex flex-col sm:flex-row items-center gap-3">
                 <button
-                  onClick={() => {
-                    alert(`Starting real-time anonymous session for "${selectedTopic}" between ${alias} (${selectedLang}) and ${matchedPeer.alias} (${matchedPeer.language}). Backend Socket.IO endpoint ready!`);
-                    onClose();
-                  }}
-                  className="w-full py-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md shadow-emerald-600/30 flex items-center justify-center gap-2 transition-all"
+                  onClick={handleConfirmAndEnter}
+                  className="w-full py-3.5 rounded-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold text-sm shadow-lg shadow-emerald-600/30 hover:scale-[1.02] active:scale-98 flex items-center justify-center gap-2 transition-all"
                 >
                   <MessageSquare className="w-4 h-4" />
-                  <span>Enter Anonymous Chat Room</span>
+                  <span>Confirm & Start Anonymous Chat</span>
                 </button>
               </div>
 

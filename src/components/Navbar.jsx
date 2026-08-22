@@ -1,9 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { ShieldCheck, HeartHandshake, Languages, Lock, MessageSquareHeart, Sparkles, ChevronDown } from 'lucide-react';
+import { ShieldCheck, HeartHandshake, Languages, Lock, MessageSquareHeart, Sparkles, ChevronDown, Check } from 'lucide-react';
+import { translations } from '../utils/translations';
 
 export default function Navbar({ onGetStarted, selectedLang, setSelectedLang }) {
   const [scrolled, setScrolled] = useState(false);
   const [langDropdown, setLangDropdown] = useState(false);
+
+  const t = translations[selectedLang] || translations.en;
 
   useEffect(() => {
     const handleScroll = () => {
@@ -23,11 +26,13 @@ export default function Navbar({ onGetStarted, selectedLang, setSelectedLang }) 
     { code: 'bn', name: 'Bengali', native: 'বাংলা' },
   ];
 
+  const currentLangObj = languages.find(l => l.code === selectedLang) || languages[0];
+
   return (
     <header 
       className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
         scrolled 
-          ? 'bg-white/80 backdrop-blur-md border-b border-emerald-100 shadow-sm py-3' 
+          ? 'bg-white/90 backdrop-blur-md border-b border-emerald-100 shadow-sm py-3' 
           : 'bg-transparent py-5'
       }`}
     >
@@ -41,7 +46,7 @@ export default function Navbar({ onGetStarted, selectedLang, setSelectedLang }) 
           <div>
             <div className="flex items-center gap-1.5">
               <span className="font-display text-xl font-extrabold tracking-tight text-slate-900">
-                Aarogya<span className="text-emerald-600">Vani</span>
+                Safe<span className="text-emerald-600">Speak</span>
               </span>
               <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
                 100% Anonymous
@@ -52,15 +57,15 @@ export default function Navbar({ onGetStarted, selectedLang, setSelectedLang }) 
         </a>
 
         {/* Desktop Navigation Links */}
-        <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-slate-600">
-          <a href="#how-it-works" className="hover:text-emerald-600 transition-colors">How It Works</a>
+        <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600">
+          <a href="#how-it-works" className="hover:text-emerald-600 transition-colors">{t.nav_how}</a>
           <a href="#demo-simulator" className="hover:text-emerald-600 transition-colors flex items-center gap-1">
             <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
-            Live AI Bridge
+            {t.nav_bridge}
           </a>
-          <a href="#health-topics" className="hover:text-emerald-600 transition-colors">Health Areas</a>
-          <a href="#features" className="hover:text-emerald-600 transition-colors">Privacy & Safety</a>
-          <a href="#helplines" className="hover:text-rose-600 transition-colors text-slate-500">24/7 Helplines</a>
+          <a href="#health-topics" className="hover:text-emerald-600 transition-colors">{t.nav_topics}</a>
+          <a href="#features" className="hover:text-emerald-600 transition-colors">{t.nav_privacy}</a>
+          <a href="#helplines" className="hover:text-rose-600 transition-colors text-slate-500">{t.nav_helplines}</a>
         </nav>
 
         {/* Actions */}
@@ -70,20 +75,20 @@ export default function Navbar({ onGetStarted, selectedLang, setSelectedLang }) 
           <div className="relative">
             <button
               onClick={() => setLangDropdown(!langDropdown)}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-white/90 border border-slate-200 text-slate-700 hover:border-emerald-300 hover:bg-emerald-50/50 shadow-sm transition-all"
+              className="flex items-center gap-2 px-3.5 py-2 text-xs font-bold rounded-full bg-white border border-emerald-200 text-slate-800 hover:border-emerald-400 hover:bg-emerald-50 shadow-sm transition-all cursor-pointer"
             >
-              <Languages className="w-3.5 h-3.5 text-emerald-600" />
-              <span>{languages.find(l => l.code === selectedLang)?.native || 'Languages'}</span>
-              <ChevronDown className="w-3 h-3 text-slate-400" />
+              <Languages className="w-4 h-4 text-emerald-600" />
+              <span className="font-semibold text-emerald-900">{currentLangObj.native}</span>
+              <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${langDropdown ? 'rotate-180' : ''}`} />
             </button>
 
             {langDropdown && (
               <div 
-                className="absolute right-0 mt-2 w-44 bg-white rounded-xl shadow-xl border border-slate-100 py-1.5 z-50 animate-in fade-in slide-in-from-top-2"
+                className="absolute right-0 mt-2 w-48 bg-white rounded-2xl shadow-2xl border border-emerald-100 py-2 z-50 animate-in fade-in slide-in-from-top-2"
                 onMouseLeave={() => setLangDropdown(false)}
               >
-                <div className="px-3 py-1 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                  Select Language
+                <div className="px-3.5 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                  Select Mother Tongue
                 </div>
                 {languages.map((l) => (
                   <button
@@ -92,12 +97,17 @@ export default function Navbar({ onGetStarted, selectedLang, setSelectedLang }) 
                       setSelectedLang(l.code);
                       setLangDropdown(false);
                     }}
-                    className={`w-full text-left px-3 py-1.5 text-xs flex items-center justify-between hover:bg-emerald-50 transition-colors ${
-                      selectedLang === l.code ? 'text-emerald-700 font-bold bg-emerald-50/60' : 'text-slate-700'
+                    className={`w-full text-left px-3.5 py-2 text-xs flex items-center justify-between transition-colors cursor-pointer ${
+                      selectedLang === l.code 
+                        ? 'text-emerald-800 font-bold bg-emerald-50' 
+                        : 'text-slate-700 hover:bg-slate-50'
                     }`}
                   >
-                    <span>{l.name}</span>
-                    <span className="text-[11px] text-slate-400 font-normal">{l.native}</span>
+                    <div>
+                      <div className="font-medium">{l.name}</div>
+                      <div className="text-[10px] text-slate-400">{l.native}</div>
+                    </div>
+                    {selectedLang === l.code && <Check className="w-3.5 h-3.5 text-emerald-600" />}
                   </button>
                 ))}
               </div>
@@ -111,7 +121,7 @@ export default function Navbar({ onGetStarted, selectedLang, setSelectedLang }) 
           >
             <span className="relative z-10 flex items-center gap-1.5">
               <Lock className="w-3.5 h-3.5" />
-              <span>Get Started</span>
+              <span>{t.get_started}</span>
             </span>
           </button>
 
