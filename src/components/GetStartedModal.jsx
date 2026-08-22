@@ -59,29 +59,14 @@ export default function GetStartedModal({ isOpen, onClose, initialTopic, initial
     setIsMatching(true);
     setTimeout(() => {
       setIsMatching(false);
-      setMatchedPeer({
-        alias: 'Peaceful Breeze #6291',
-        language: 'Telugu (తెలుగు)',
+      const sessionData = {
+        alias,
         topic: selectedTopic,
-        status: 'Connected • Translating Live'
-      });
-      setStep(3);
-    }, 1400);
-  };
-
-  const handleConfirmAndEnter = () => {
-    const sessionData = {
-      alias,
-      topic: selectedTopic,
-      language: selectedLang,
-      peerLanguage: 'Telugu (తెలుగు)',
-      matchedPeer: matchedPeer || {
-        alias: 'Silent River #9103',
-        language: 'Telugu (తెలుగు)'
-      }
-    };
-    onConfirmStartChat(sessionData);
-    onClose();
+        language: selectedLang
+      };
+      onConfirmStartChat(sessionData);
+      onClose();
+    }, 1200);
   };
 
   return (
