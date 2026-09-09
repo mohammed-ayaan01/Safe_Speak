@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { checkMessageSafety, chatWithCompanion, translateMessage } from '../utils/gemini';
 
-export default function ChatRoom({ session, onLeaveSession }) {
+export default function ChatRoom({ session, socket, onLeaveSession }) {
   const [activeTab, setActiveTab] = useState('peer'); // 'peer' | 'ai'
   const [peerMessages, setPeerMessages] = useState([]);
   const [aiMessages, setAiMessages] = useState([]);
@@ -17,10 +17,11 @@ export default function ChatRoom({ session, onLeaveSession }) {
   const [showSosModal, setShowSosModal] = useState(false);
   const [activeLang, setActiveLang] = useState(session?.language || 'Hindi');
   const [playingAudioId, setPlayingAudioId] = useState(null);
-  const [wsConnected, setWsConnected] = useState(false);
+  const [wsConnected, setWsConnected] = useState(Boolean(socket?.connected));
 
   const messagesEndRef = useRef(null);
-  const socketRef = useRef(null);
+  const recognitionRef = useRef(null);
+  const [speechError, setSpeechError] = useState('');
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -28,22 +29,8 @@ export default function ChatRoom({ session, onLeaveSession }) {
 
   // Initial welcome messages based on chosen topic
   useEffect(() => {
-    const peerLang = session?.peerLanguage || 'Telugu (తెలుగు)';
     const userLang = activeLang;
-
-    // Initial peer chat history
-    setPeerMessages([
-      {
-        id: 1,
-        sender: 'peer',
-        senderAlias: session?.matchedPeer?.alias || 'Silent River #9103',
-        originalText: 'నమస్కారం, నేను కూడా గత కొన్ని రోజులుగా ఇదే సమస్యతో బాధపడుతున్నాను. మీరు ఎలా ఉన్నారు?',
-        originalLang: 'Telugu',
-        translatedText: 'नमस्ते, मैं भी पिछले कुछ दिनों से इसी समस्या से जूझ रहा हूँ। आप अभी कैसा महसूस कर रहे हैं?',
-        translatedLang: userLang,
-        time: 'Just now',
-      }
-    ]);
+    setPeerMessages([]);
 
     // Initial AI Health Assistant history
     setAiMessages([
@@ -74,33 +61,13 @@ export default function ChatRoom({ session, onLeaveSession }) {
     return () => clearInterval(interval);
   }, [isRecording]);
 
-  // WebSocket connection management
+  // Socket.IO delivers messages only to the matched room.
   useEffect(() => {
-    const wsUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:8080';
-    console.log(`[WebSocket] Trying to connect to ${wsUrl}...`);
-    
-    let socket;
-    try {
-      socket = new WebSocket(wsUrl);
-      socketRef.current = socket;
-
-      socket.onopen = () => {
-        console.log("[WebSocket] Connection established.");
-        setWsConnected(true);
-        socket.send(JSON.stringify({
-          type: 'join',
-          alias: session?.alias,
-          topic: session?.topic,
-          language: activeLang
-        }));
-      };
-
-      socket.onmessage = async (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          console.log("[WebSocket] Message received:", data);
-
-          if (data.type === 'chat') {
+    if (!socket) return;
+    const onConnect = () => setWsConnected(true);
+    const onDisconnect = () => setWsConnected(false);
+    const onMessage = async (data) => {
+      try {
             // Check safety of peer message
             const safetyRes = await checkMessageSafety(data.text);
             const verifiedText = safetyRes.redactedText;
@@ -125,32 +92,13 @@ export default function ChatRoom({ session, onLeaveSession }) {
                 time: 'Just now'
               }
             ]);
-          }
-        } catch (err) {
-          console.error("[WebSocket] Error processing message:", err);
-        }
-      };
-
-      socket.onclose = () => {
-        console.log("[WebSocket] Connection closed.");
-        setWsConnected(false);
-      };
-
-      socket.onerror = (err) => {
-        console.warn("[WebSocket] Error occurred. Falling back to local simulation.", err);
-        setWsConnected(false);
-      };
-    } catch (e) {
-      console.warn("[WebSocket] Connection failed. Using local simulation.", e);
-      setWsConnected(false);
-    }
-
-    return () => {
-      if (socket && socket.readyState === WebSocket.OPEN) {
-        socket.close();
-      }
+      } catch (err) { console.error('Could not process incoming chat message:', err); }
     };
-  }, [session, activeLang]);
+    const onPeerLeft = () => setPeerMessages((messages) => [...messages, { id: Date.now(), sender: 'peer', senderAlias: 'SafeSpeak', originalText: 'Your peer has left the chat.', originalLang: 'English', translatedText: 'Your peer has left the chat.', translatedLang: activeLang, time: 'Just now' }]);
+    socket.on('connect', onConnect); socket.on('disconnect', onDisconnect); socket.on('chat-message', onMessage); socket.on('peer-left', onPeerLeft);
+    setWsConnected(socket.connected);
+    return () => { socket.off('connect', onConnect); socket.off('disconnect', onDisconnect); socket.off('chat-message', onMessage); socket.off('peer-left', onPeerLeft); };
+  }, [socket, session, activeLang]);
 
   // Topic replies helper for local simulation fallback
   const getSimulatedPeerText = (topic, lang) => {
@@ -191,21 +139,17 @@ export default function ChatRoom({ session, onLeaveSession }) {
   };
 
   const handleToggleRecord = () => {
-    if (!isRecording) {
-      setIsRecording(true);
-    } else {
-      setIsRecording(false);
-      // Simulate Whisper transcription
-      const voiceSamples = {
-        Hindi: 'मुझे कभी-कभी बहुत बेचैनी होती है और दिल की धड़कन बढ़ जाती है।',
-        Telugu: 'నాకు కొన్నిసార్లు చాలా భయం మరియు ఒత్తిడి కలుగుతుంది.',
-        Tamil: 'எனக்கு சில நேரங்களில் அதிக பதட்டம் மற்றும் மன அழுத்தம் ஏற்படுகிறது.',
-        English: 'Sometimes I get sudden waves of overthinking and panic.',
-        Hinglish: 'Mujhe achanak overthinking hone lagti hai aur restlessness feel hoti hai.'
-      };
-      const transcript = voiceSamples[activeLang] || voiceSamples['Hindi'];
-      setInputText(transcript);
-    }
+    if (isRecording) { recognitionRef.current?.stop(); return; }
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) { setSpeechError('Speech-to-text is not supported in this browser. Try Chrome or Edge.'); return; }
+    const recognition = new SpeechRecognition();
+    recognition.lang = ({ Hindi: 'hi-IN', Telugu: 'te-IN', Tamil: 'ta-IN', Bengali: 'bn-IN', Kannada: 'kn-IN', Hinglish: 'hi-IN', English: 'en-IN' })[activeLang] || 'en-IN';
+    recognition.continuous = true; recognition.interimResults = true;
+    recognition.onresult = (event) => { let transcript = ''; for (let i = event.resultIndex; i < event.results.length; i += 1) transcript += event.results[i][0].transcript; setInputText(transcript.trim()); };
+    recognition.onstart = () => { setSpeechError(''); setIsRecording(true); };
+    recognition.onerror = (event) => { setSpeechError(event.error === 'not-allowed' ? 'Microphone permission is required for speech-to-text.' : `Speech recognition error: ${event.error}`); setIsRecording(false); };
+    recognition.onend = () => setIsRecording(false);
+    recognitionRef.current = recognition; recognition.start();
   };
 
   const handleSendMessage = async () => {
@@ -241,40 +185,7 @@ export default function ChatRoom({ session, onLeaveSession }) {
       };
       setPeerMessages((prev) => [...prev, newMsg]);
 
-      // Send via WebSockets if connected
-      if (wsConnected && socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
-        socketRef.current.send(JSON.stringify({
-          type: 'chat',
-          id: newMsg.id,
-          senderAlias: session?.alias || 'You',
-          language: activeLang,
-          text: finalInputText
-        }));
-      } else {
-        // Fallback simulated peer response
-        setIsTyping(true);
-        setTimeout(async () => {
-          setIsTyping(false);
-          const peerOriginalText = getSimulatedPeerText(session?.topic, peerLangName);
-          
-          // Translate peer's reply back to user's language using Gemini
-          const peerTranslation = await translateMessage(peerOriginalText, activeLang);
-
-          setPeerMessages((prev) => [
-            ...prev,
-            {
-              id: Date.now() + 1,
-              sender: 'peer',
-              senderAlias: session?.matchedPeer?.alias || 'Silent River #9103',
-              originalText: peerOriginalText,
-              originalLang: peerLangName,
-              translatedText: peerTranslation.translatedText,
-              translatedLang: activeLang,
-              time: 'Just now',
-            }
-          ]);
-        }, 2200);
-      }
+      if (wsConnected && socket) socket.emit('chat-message', { language: activeLang, text: finalInputText });
 
     } else {
       // 2. User message in AI Companion Chat
@@ -423,7 +334,7 @@ export default function ChatRoom({ session, onLeaveSession }) {
             <div className="flex items-center gap-1.5 sm:ml-2 sm:pl-2 sm:border-l border-emerald-200/80">
               <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
               <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider">
-                {wsConnected ? 'WebSocket Connected' : 'Simulated Match'}
+                {wsConnected ? 'Socket.IO Connected' : 'Reconnecting…'}
               </span>
             </div>
           )}
@@ -540,7 +451,7 @@ export default function ChatRoom({ session, onLeaveSession }) {
             <div className="mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-center justify-between text-xs animate-pulse">
               <div className="flex items-center gap-2 font-semibold">
                 <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping" />
-                <span>Whisper Audio Recording in {activeLang}... ({recordTimer}s)</span>
+                <span>Speech-to-text listening in {activeLang}... ({recordTimer}s)</span>
               </div>
               <button
                 onClick={handleToggleRecord}
@@ -562,7 +473,7 @@ export default function ChatRoom({ session, onLeaveSession }) {
                   ? 'bg-rose-600 text-white animate-bounce' 
                   : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
               }`}
-              title="Whisper Voice to Text"
+              title="Free browser speech-to-text"
             >
               {isRecording ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
             </button>
@@ -591,6 +502,8 @@ export default function ChatRoom({ session, onLeaveSession }) {
             </button>
 
           </div>
+
+          {speechError && <p className="mt-2 text-center text-[10px] text-rose-600">{speechError}</p>}
 
           <div className="mt-2 text-center text-[10px] text-slate-400 flex items-center justify-center gap-2">
             <ShieldCheck className="w-3 h-3 text-emerald-600" />

@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { io } from 'socket.io-client';
 import WaveBackground from './components/WaveBackground';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
@@ -18,6 +19,26 @@ export default function App() {
   const [initialTopic, setInitialTopic] = useState('Stress & Anxiety');
   const [selectedLang, setSelectedLang] = useState('en');
   const [activeSession, setActiveSession] = useState(null);
+  const [socket, setSocket] = useState(null);
+  const [peers, setPeers] = useState([]);
+  const socketRef = useRef(null);
+
+  useEffect(() => () => socketRef.current?.disconnect(), []);
+  useEffect(() => {
+    if (!activeSession || socketRef.current) return;
+    const newSocket = io(import.meta.env.VITE_SOCKET_URL || 'http://localhost:3001');
+    socketRef.current = newSocket;
+    setSocket(newSocket);
+    newSocket.on('connect', () => newSocket.emit('register', activeSession));
+    newSocket.on('peer-list', setPeers);
+    newSocket.on('match-error', (message) => window.alert(message));
+    newSocket.on('chat-started', ({ roomId, peer }) => {
+      setActiveSession((current) => current ? { ...current, roomId, matchedPeer: peer, peerLanguage: peer.language } : current);
+      setCurrentView('chat');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    return () => { newSocket.disconnect(); socketRef.current = null; setSocket(null); };
+  }, [activeSession?.sessionId]);
 
   const handleOpenGetStarted = (topic = 'Stress & Anxiety') => {
     setInitialTopic(topic);
@@ -29,24 +50,13 @@ export default function App() {
   };
 
   const handleConfirmStartChat = (sessionData) => {
-    setActiveSession(sessionData);
+    setActiveSession({ ...sessionData, sessionId: crypto.randomUUID() });
     setCurrentView('select-peer');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSelectPeer = (peer) => {
-    setActiveSession((prev) => ({
-      ...prev,
-      peerLanguage: peer.language,
-      matchedPeer: {
-        alias: peer.alias,
-        language: peer.language,
-        emoji: peer.emoji,
-        quote: peer.quote,
-      },
-    }));
-    setCurrentView('chat');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    socket?.emit('request-chat', { peerId: peer.id });
   };
 
   const handleBackFromSelection = () => {
@@ -56,6 +66,11 @@ export default function App() {
 
   const handleLeaveSession = () => {
     if (window.confirm("Are you sure you want to leave? Your anonymous session and ephemeral messages will dissolve completely.")) {
+      socket?.emit('leave-chat');
+      socket?.disconnect();
+      socketRef.current = null;
+      setSocket(null);
+      setPeers([]);
       setActiveSession(null);
       setCurrentView('landing');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -69,6 +84,7 @@ export default function App() {
       {currentView === 'chat' && activeSession ? (
         <ChatRoom 
           session={activeSession} 
+          socket={socket}
           onLeaveSession={handleLeaveSession} 
         />
       ) : currentView === 'select-peer' && activeSession ? (
@@ -77,6 +93,8 @@ export default function App() {
           userTopic={activeSession.topic}
           userLang={activeSession.language}
           userAlias={activeSession.alias}
+          peers={peers}
+          socket={socket}
           onBack={handleBackFromSelection}
           onSelectPeer={handleSelectPeer}
         />
