@@ -73,7 +73,7 @@
 
 1. **Database:** MongoDB Atlas with Mongoose (native TTL indexes).
 2. **Package Manager:** `npm` (`package-lock.json` kept; `pnpm-lock.yaml` and `pnpm-workspace.yaml` removed after verifying no references).
-3. **Speech-to-Text:** Configurable hosted Whisper-compatible API (`WHISPER_PROVIDER` placeholder added in `.env.example`; integration deferred to Phase 3).
+3. **Speech-to-Text:** Configurable hosted Whisper-compatible API (`WHISPER_PROVIDER`, `WHISPER_API_URL`, `WHISPER_API_KEY`, `WHISPER_MODEL` in `.env.example`; implemented in Phase 3 via `server/services/sttService.js`, pending live credentials).
 4. **Core Language Scope:** P0 = English, Hindi, Telugu, Tamil, Hinglish. P1 = Kannada, Bengali.
 5. **Message Retention:** Peer chat messages remain ephemeral in memory by default (full chat conversations are not persisted).
 6. **Express 5 Compatibility:** Verified during Phase 1 testing (`helmet`, `express-rate-limit`, `zod`, `mongoose`).

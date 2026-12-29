@@ -170,6 +170,36 @@ export async function translateMessage(text, targetLang, sessionToken) {
 }
 
 /**
+ * Upload an audio Blob to the authenticated backend Whisper-compatible endpoint.
+ * Audio is processed in memory and never stored permanently.
+ */
+export async function transcribeAudioBlob(blob, { languageHint, durationSeconds } = {}) {
+  const headers = {
+    'Content-Type': blob.type || 'audio/webm',
+  };
+  if (languageHint) {
+    headers['X-Audio-Language'] = languageHint;
+  }
+  if (Number.isFinite(durationSeconds)) {
+    headers['X-Audio-Duration-Seconds'] = String(Math.round(durationSeconds));
+  }
+
+  const response = await fetch(`${API_BASE_URL}/api/v1/audio/transcribe`, {
+    method: 'POST',
+    headers,
+    credentials: 'include',
+    body: blob,
+  });
+
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(payload?.error?.message || `Transcription failed (${response.status})`);
+  }
+
+  return payload;
+}
+
+/**
  * Send a message to the non-diagnostic AI companion via the backend server.
  */
 export async function chatWithCompanion(message, topic, targetLang, history = [], sessionToken) {

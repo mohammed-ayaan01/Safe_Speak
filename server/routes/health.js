@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { getDbStatus } from '../config/db.js';
 import { getAiStatus } from '../services/aiOrchestrator.js';
+import { sttService } from '../services/sttService.js';
 import { env } from '../config/env.js';
 
 const router = Router();
@@ -8,6 +9,7 @@ const router = Router();
 function buildHealthPayload() {
   const db = getDbStatus();
   const ai = getAiStatus();
+  const stt = sttService.getStatus();
   return {
     ok: true,
     service: 'safespeak-api',
@@ -16,8 +18,8 @@ function buildHealthPayload() {
     database: db,
     ai,
     speechToText: {
-      provider: env.WHISPER_PROVIDER,
-      integrated: false, // Phase 3
+      provider: stt.provider,
+      configured: stt.configured,
     },
     timestamp: new Date().toISOString(),
   };

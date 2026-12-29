@@ -42,6 +42,20 @@ export const aiLimiter = rateLimit({
   },
 });
 
+export const audioLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    ok: false,
+    error: {
+      code: 'RATE_LIMITED',
+      message: 'Voice transcription limit reached. Please wait a moment before recording again.',
+    },
+  },
+});
+
 // Simple sliding-window per-socket rate limiter (in-memory)
 export function createSocketRateLimiter({ maxEvents, windowMs }) {
   const buckets = new Map();

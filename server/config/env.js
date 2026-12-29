@@ -14,10 +14,14 @@ const EnvSchema = z.object({
   SESSION_SECRET: z.string().trim().optional().default(''),
   SESSION_IDLE_TTL_MINUTES: z.coerce.number().int().min(5).max(1440).default(120),
   SESSION_MAX_TTL_MINUTES: z.coerce.number().int().min(30).max(10080).default(1440),
-  // Configurable placeholder for Phase 3 Whisper integration (not active in Phase 1)
+  // Configurable Whisper-compatible Speech-to-Text provider (Phase 3)
   WHISPER_PROVIDER: z.enum(['disabled', 'openai', 'groq', 'custom']).default('disabled'),
   WHISPER_API_URL: z.string().trim().optional().default(''),
   WHISPER_API_KEY: z.string().trim().optional().default(''),
+  WHISPER_MODEL: z.string().trim().min(1).default('whisper-1'),
+  WHISPER_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(15000),
+  MAX_AUDIO_BYTES: z.coerce.number().int().min(1024).max(10 * 1024 * 1024).default(5 * 1024 * 1024),
+  MAX_AUDIO_SECONDS: z.coerce.number().int().min(5).max(300).default(60),
 });
 
 export function loadEnv(source = process.env) {

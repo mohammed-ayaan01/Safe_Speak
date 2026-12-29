@@ -4,7 +4,17 @@ import {
   Bot, User, RefreshCw, AlertCircle, PhoneCall, Heart, 
   CheckCheck, Languages, Lock, MessageSquare, Info, X
 } from 'lucide-react';
-import { checkMessageSafety, chatWithCompanion, translateMessage } from '../utils/gemini';
+import { chatWithCompanion, transcribeAudioBlob } from '../utils/gemini';
+
+const P0_LANGUAGE_OPTIONS = ['English', 'Hindi', 'Telugu', 'Tamil', 'Hinglish'];
+const TTS_LANG_MAP = {
+  English: 'en-IN',
+  Hindi: 'hi-IN',
+  Telugu: 'te-IN',
+  Tamil: 'ta-IN',
+  Hinglish: 'en-IN',
+};
+const MAX_RECORDING_SECONDS = 60;
 
 export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPeer }) {
   const [activeTab, setActiveTab] = useState('peer'); // 'peer' | 'ai'
@@ -12,6 +22,7 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
   const [aiMessages, setAiMessages] = useState([]);
   const [inputText, setInputText] = useState('');
   const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordTimer, setRecordTimer] = useState(0);
   const [isTyping, setIsTyping] = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
@@ -20,21 +31,31 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
   const [endedReason, setEndedReason] = useState('');
   const [chatError, setChatError] = useState('');
   const [showSosModal, setShowSosModal] = useState(false);
-  const [activeLang, setActiveLang] = useState(session?.language || 'Hindi');
+  const [activeLang, setActiveLang] = useState(session?.language || 'English');
   const [playingAudioId, setPlayingAudioId] = useState(null);
+  const [ttsNotice, setTtsNotice] = useState('');
+  const [showOriginalMap, setShowOriginalMap] = useState({});
   const [wsConnected, setWsConnected] = useState(Boolean(socket?.connected));
   const typingTimeoutRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const mediaStreamRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const recordStartRef = useRef(0);
+  const cancelRecordingRef = useRef(false);
 
   const messagesEndRef = useRef(null);
-  const recognitionRef = useRef(null);
   const [speechError, setSpeechError] = useState('');
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
-  // Reset peer messages only when entering a brand new room/session
+  // Reset peer messages and stop any active TTS only when entering a brand new room/session
   useEffect(() => {
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+    setPlayingAudioId(null);
     setPeerMessages([]);
     setConversationEnded(false);
     setEndedReason('');
@@ -42,6 +63,14 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
     setPeerStatus('online');
     setChatError('');
   }, [session?.roomId]);
+
+  // Stop any active TTS immediately when the conversation ends
+  useEffect(() => {
+    if (conversationEnded && typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+      setPlayingAudioId(null);
+    }
+  }, [conversationEnded]);
 
   // Initial AI Companion welcome message (not a medical professional)
   useEffect(() => {
@@ -60,12 +89,34 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
     scrollToBottom();
   }, [peerMessages, aiMessages, isTyping]);
 
-  // Voice recording simulation timer
+  // Stop TTS and release microphone cleanly when leaving chat or unmounting
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        cancelRecordingRef.current = true;
+        mediaRecorderRef.current.stop();
+      }
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    };
+  }, []);
+
+  // Voice recording duration timer (auto-stops at 60s)
   useEffect(() => {
     let interval;
     if (isRecording) {
       interval = setInterval(() => {
-        setRecordTimer((prev) => prev + 1);
+        setRecordTimer((prev) => {
+          if (prev + 1 >= MAX_RECORDING_SECONDS) {
+            if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+              mediaRecorderRef.current.stop();
+            }
+            return MAX_RECORDING_SECONDS;
+          }
+          return prev + 1;
+        });
       }, 1000);
     } else {
       setRecordTimer(0);
@@ -80,35 +131,32 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
     const onDisconnect = () => { setWsConnected(false); setPeerTyping(false); };
     const onTyping = ({ isTyping: typing }) => setPeerTyping(Boolean(typing));
     const onPeerStatus = ({ status }) => setPeerStatus(status || 'online');
-    const onMessage = async (data) => {
-      try {
-            // Messages are screened server-side before relay; translate into user's preferred language
-            const verifiedText = data.text;
-            let translated = verifiedText;
-            if (data.language !== activeLang) {
-              const translationRes = await translateMessage(verifiedText, activeLang);
-              translated = translationRes.translatedText;
-            }
+    const onMessage = (data) => {
+      const originalText = data.originalText || data.text || '';
+      const hasTranslation =
+        data.translationStatus === 'translated' && Boolean(data.translatedText);
 
-            if (data.requiresHelpline) {
-              setShowSosModal(true);
-            }
+      if (data.requiresHelpline) {
+        setShowSosModal(true);
+      }
 
-            setPeerTyping(false);
-            setPeerMessages((prev) => [
-              ...prev,
-              {
-                id: data.id || Date.now(),
-                sender: 'peer',
-                senderAlias: data.senderAlias || session?.matchedPeer?.alias || 'Peer',
-                originalText: verifiedText,
-                originalLang: data.language,
-                translatedText: translated,
-                translatedLang: activeLang,
-                time: data.sentAt ? new Date(data.sentAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Just now'
-              }
-            ]);
-      } catch (err) { console.error('Could not process incoming chat message:', err); }
+      setPeerTyping(false);
+      setPeerMessages((prev) => [
+        ...prev,
+        {
+          id: data.id || Date.now(),
+          sender: 'peer',
+          senderAlias: data.senderAlias || session?.matchedPeer?.alias || 'Peer',
+          originalText,
+          originalLang: data.sourceLanguage || data.language || 'English',
+          translatedText: hasTranslation ? data.translatedText : null,
+          translatedLang: data.targetLanguage || activeLang,
+          translationStatus: data.translationStatus || 'unavailable',
+          time: data.sentAt
+            ? new Date(data.sentAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : 'Just now',
+        },
+      ]);
     };
     const onSafetyAlert = () => setShowSosModal(true);
     const onPeerLeft = (payload) => {
@@ -143,18 +191,95 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
     };
   }, [socket, session, activeLang]);
 
-  const handleToggleRecord = () => {
-    if (isRecording) { recognitionRef.current?.stop(); return; }
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) { setSpeechError('Speech-to-text is not supported in this browser. Try Chrome or Edge.'); return; }
-    const recognition = new SpeechRecognition();
-    recognition.lang = ({ Hindi: 'hi-IN', Telugu: 'te-IN', Tamil: 'ta-IN', Bengali: 'bn-IN', Kannada: 'kn-IN', Hinglish: 'hi-IN', English: 'en-IN' })[activeLang] || 'en-IN';
-    recognition.continuous = true; recognition.interimResults = true;
-    recognition.onresult = (event) => { let transcript = ''; for (let i = event.resultIndex; i < event.results.length; i += 1) transcript += event.results[i][0].transcript; setInputText(transcript.trim()); };
-    recognition.onstart = () => { setSpeechError(''); setIsRecording(true); };
-    recognition.onerror = (event) => { setSpeechError(event.error === 'not-allowed' ? 'Microphone permission is required for speech-to-text.' : `Speech recognition error: ${event.error}`); setIsRecording(false); };
-    recognition.onend = () => setIsRecording(false);
-    recognitionRef.current = recognition; recognition.start();
+  const handleCancelRecord = () => {
+    cancelRecordingRef.current = true;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    setIsRecording(false);
+    setSpeechError('');
+  };
+
+  const handleToggleRecord = async () => {
+    if (isRecording) {
+      cancelRecordingRef.current = false;
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setSpeechError('Voice recording is not supported in this browser. Please type your message instead.');
+      return;
+    }
+
+    setSpeechError('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+      cancelRecordingRef.current = false;
+
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      recordStartRef.current = Date.now();
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop());
+        setIsRecording(false);
+
+        if (cancelRecordingRef.current) {
+          audioChunksRef.current = [];
+          return;
+        }
+
+        const durationSeconds = Math.max(1, Math.round((Date.now() - recordStartRef.current) / 1000));
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        audioChunksRef.current = [];
+
+        if (blob.size === 0) {
+          setSpeechError('No audio was captured. Please try speaking again.');
+          return;
+        }
+
+        setIsTranscribing(true);
+        try {
+          const res = await transcribeAudioBlob(blob, {
+            languageHint: activeLang,
+            durationSeconds,
+          });
+          if (res?.transcript) {
+            // Put transcript into input box for explicit user review before sending
+            setInputText((prev) => (prev ? `${prev} ${res.transcript}` : res.transcript));
+          } else {
+            setSpeechError('Could not detect clear speech. Please try again or type your message.');
+          }
+        } catch (err) {
+          setSpeechError(err.message || 'Voice transcription is unavailable right now.');
+        } finally {
+          setIsTranscribing(false);
+        }
+      };
+
+      recorder.start();
+      setIsRecording(true);
+    } catch (err) {
+      setSpeechError(
+        err?.name === 'NotAllowedError'
+          ? 'Microphone permission was denied. Allow microphone access or type your message.'
+          : 'Could not access the microphone. Please check your device settings.'
+      );
+      setIsRecording(false);
+    }
   };
 
   const handleInputChange = (e) => {
@@ -297,11 +422,50 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
     }
   };
 
-  const handlePlayVoice = (id) => {
-    setPlayingAudioId(id);
-    setTimeout(() => {
+  const handlePlayVoice = (id, text, lang) => {
+    setTtsNotice('');
+    if (typeof window === 'undefined' || !window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
+      setTtsNotice('Message playback is not supported in this browser.');
+      return;
+    }
+
+    // Stop current speech if clicking the active message again
+    if (playingAudioId === id) {
+      window.speechSynthesis.cancel();
       setPlayingAudioId(null);
-    }, 2500);
+      return;
+    }
+
+    // Prevent overlapping playback
+    window.speechSynthesis.cancel();
+
+    const targetLocale = TTS_LANG_MAP[lang] || 'en-IN';
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = targetLocale;
+
+    const voices = window.speechSynthesis.getVoices();
+    const matchedVoice =
+      voices.find((v) => v.lang.toLowerCase() === targetLocale.toLowerCase()) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith(targetLocale.slice(0, 2).toLowerCase()));
+
+    if (matchedVoice) {
+      utterance.voice = matchedVoice;
+    } else if (voices.length > 0 && lang !== 'English' && lang !== 'Hinglish') {
+      setTtsNotice(`No dedicated ${lang} voice found in this browser; using default voice.`);
+    }
+
+    utterance.onend = () => setPlayingAudioId(null);
+    utterance.onerror = () => {
+      setPlayingAudioId(null);
+      setTtsNotice('Could not play message audio in this browser.');
+    };
+
+    setPlayingAudioId(id);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const toggleShowOriginal = (id) => {
+    setShowOriginalMap((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
   const promptChips = [
@@ -378,10 +542,31 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
         {/* Right: Security & SOS */}
         <div className="flex items-center gap-2">
           
-          {/* Active Language indicator */}
-          <div className="hidden md:flex items-center gap-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+          {/* Active Language selector (P0 languages) */}
+          <div className="hidden md:flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
             <Languages className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Translating in: {activeLang}</span>
+            <select
+              value={activeLang}
+              onChange={(e) => {
+                const nextLang = e.target.value;
+                setActiveLang(nextLang);
+                if (socket && wsConnected) {
+                  socket.emit('update-language', { language: nextLang }, (ack) => {
+                    if (!ack?.ok) {
+                      setChatError(ack?.error || 'Could not update language preference on server.');
+                    }
+                  });
+                }
+              }}
+              aria-label="Preferred language"
+              className="bg-transparent text-emerald-900 font-semibold focus:outline-none cursor-pointer"
+            >
+              {P0_LANGUAGE_OPTIONS.map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang}
+                </option>
+              ))}
+            </select>
           </div>
 
           {activeTab === 'peer' && !conversationEnded && (
@@ -465,32 +650,67 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
                     : 'bg-white text-slate-800 border border-slate-200/90 rounded-tl-sm'
                 }`}
               >
-                {/* Original Message */}
-                <p className="font-medium">{msg.originalText}</p>
-
-                {/* Real-time AI Translation Box */}
-                <div
-                  className={`mt-2.5 pt-2 border-t text-[11px] ${
-                    msg.sender === 'user'
-                      ? 'border-emerald-500/80 text-emerald-100 bg-emerald-700/40 p-2 rounded-xl'
-                      : 'border-slate-100 text-emerald-800 bg-emerald-50/70 p-2 rounded-xl'
-                  }`}
-                >
-                  <div className="flex items-center justify-between font-bold mb-0.5">
-                    <span className="flex items-center gap-1 text-[10px] uppercase tracking-wider">
-                      <Sparkles className="w-3 h-3 text-emerald-400" />
-                      Auto-Translated ({msg.translatedLang || activeLang})
-                    </span>
-                    <button
-                      onClick={() => handlePlayVoice(msg.id)}
-                      className="hover:underline flex items-center gap-1 font-normal text-[10px]"
-                    >
-                      <Volume2 className={`w-3 h-3 ${playingAudioId === msg.id ? 'animate-bounce text-yellow-300' : ''}`} />
-                      <span>{playingAudioId === msg.id ? 'Speaking...' : 'Listen'}</span>
-                    </button>
-                  </div>
-                  <p className="italic font-sans">{msg.translatedText}</p>
-                </div>
+                {/* Peer/User Message Content & Translation Toggle */}
+                {msg.sender === 'peer' && msg.translatedText ? (
+                  <>
+                    <p className="font-medium">
+                      {showOriginalMap[msg.id] ? msg.originalText : msg.translatedText}
+                    </p>
+                    <div className="mt-2.5 pt-2 border-t text-[11px] border-slate-100 text-emerald-800 bg-emerald-50/70 p-2 rounded-xl">
+                      <div className="flex items-center justify-between font-bold gap-2">
+                        <span className="flex items-center gap-1 text-[10px] uppercase tracking-wider">
+                          <Sparkles className="w-3 h-3 text-emerald-500" />
+                          {showOriginalMap[msg.id]
+                            ? `Original (${msg.originalLang})`
+                            : `Translated (${msg.originalLang} → ${msg.translatedLang})`}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => toggleShowOriginal(msg.id)}
+                            className="hover:underline font-semibold text-[10px]"
+                          >
+                            {showOriginalMap[msg.id] ? 'Show Translation' : 'Show Original'}
+                          </button>
+                          <button
+                            onClick={() =>
+                              handlePlayVoice(
+                                msg.id,
+                                showOriginalMap[msg.id] ? msg.originalText : msg.translatedText,
+                                showOriginalMap[msg.id] ? msg.originalLang : msg.translatedLang
+                              )
+                            }
+                            className="hover:underline flex items-center gap-1 font-normal text-[10px]"
+                          >
+                            <Volume2 className={`w-3 h-3 ${playingAudioId === msg.id ? 'animate-bounce text-emerald-600' : ''}`} />
+                            <span>{playingAudioId === msg.id ? 'Stop' : 'Play'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="font-medium">{msg.originalText}</p>
+                    {msg.sender === 'peer' && (
+                      <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-500">
+                        <span>
+                          {msg.translationStatus === 'skipped_same_language'
+                            ? `Same language (${msg.originalLang})`
+                            : msg.translationStatus === 'failed' || msg.translationStatus === 'unavailable'
+                              ? 'Translation unavailable — showing original'
+                              : `${msg.originalLang}`}
+                        </span>
+                        <button
+                          onClick={() => handlePlayVoice(msg.id, msg.originalText, msg.originalLang)}
+                          className="hover:underline flex items-center gap-1 text-emerald-700"
+                        >
+                          <Volume2 className={`w-3 h-3 ${playingAudioId === msg.id ? 'animate-bounce' : ''}`} />
+                          <span>{playingAudioId === msg.id ? 'Stop' : 'Play'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             </div>
           ))}
@@ -580,19 +800,34 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
             ))}
           </div>
 
-          {/* Recording Status Banner if Mic Active */}
+          {/* Recording / Transcribing Status Banner */}
           {isRecording && (
-            <div className="mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-center justify-between text-xs animate-pulse">
+            <div className="mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-center justify-between text-xs">
               <div className="flex items-center gap-2 font-semibold">
                 <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping" />
-                <span>Speech-to-text listening in {activeLang}... ({recordTimer}s)</span>
+                <span>Recording ({activeLang})… {recordTimer}s / {MAX_RECORDING_SECONDS}s</span>
               </div>
-              <button
-                onClick={handleToggleRecord}
-                className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold text-[11px] hover:bg-rose-700 transition-colors"
-              >
-                Done Speaking
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleCancelRecord}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-700 font-semibold text-[11px] hover:bg-rose-100 transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleToggleRecord}
+                  className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold text-[11px] hover:bg-rose-700 transition-colors"
+                >
+                  Stop & Transcribe
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isTranscribing && (
+            <div className="mb-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center gap-2 text-xs">
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              <span>Transcribing voice clip in memory… you can review before sending.</span>
             </div>
           )}
 
@@ -602,12 +837,13 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
             {/* Mic button */}
             <button
               onClick={handleToggleRecord}
-              className={`p-2.5 rounded-xl transition-all ${
+              disabled={isTranscribing || (activeTab === 'peer' && conversationEnded)}
+              className={`p-2.5 rounded-xl transition-all disabled:opacity-40 ${
                 isRecording 
                   ? 'bg-rose-600 text-white animate-bounce' 
                   : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
               }`}
-              title="Free browser speech-to-text"
+              title="Record voice note (review transcript before sending)"
             >
               {isRecording ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
             </button>
@@ -639,6 +875,7 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
           </div>
 
           {speechError && <p className="mt-2 text-center text-[10px] text-rose-600">{speechError}</p>}
+          {ttsNotice && <p className="mt-1 text-center text-[10px] text-amber-700">{ttsNotice}</p>}
 
           <div className="mt-2 text-center text-[10px] text-slate-400 flex items-center justify-center gap-2">
             <ShieldCheck className="w-3 h-3 text-emerald-600" />

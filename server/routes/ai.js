@@ -42,7 +42,8 @@ router.post('/translate', validateBody(TranslateSchema), async (req, res, next) 
   try {
     const result = await translateTextServerSide(
       req.validatedBody.text,
-      req.validatedBody.targetLang
+      req.validatedBody.targetLang,
+      req.session.language
     );
     res.json({ ok: true, ...result });
   } catch (err) {

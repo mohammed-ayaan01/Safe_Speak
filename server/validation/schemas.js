@@ -56,6 +56,10 @@ export const SocketTypingSchema = z.object({
   isTyping: z.boolean(),
 });
 
+export const SocketLanguageSchema = z.object({
+  language: LanguageSchema,
+});
+
 export const SocketReportSchema = z.object({
   category: z.enum(['self_harm', 'harassment', 'medical_risk', 'spam', 'other']).default('harassment'),
 });

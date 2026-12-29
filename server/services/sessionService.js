@@ -132,6 +132,24 @@ export async function blockPeerInSession(tokenHash, blockedSessionId) {
   }
 }
 
+export async function updateSessionLanguage(sessionId, language) {
+  if (!sessionId || !language) return;
+  if (getDbStatus().connected) {
+    await AnonymousSession.updateOne(
+      { _id: sessionId },
+      { $set: { language, lastActiveAt: new Date() } }
+    ).catch(() => {});
+    return;
+  }
+  for (const record of memorySessions.values()) {
+    if (record.sessionId === sessionId) {
+      record.language = language;
+      record.lastActiveAt = new Date();
+      break;
+    }
+  }
+}
+
 export async function updateSessionRoom(sessionId, roomId, status) {
   if (!sessionId) return;
   if (getDbStatus().connected) {

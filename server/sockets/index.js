@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import {
   SocketChatMessageSchema,
+  SocketLanguageSchema,
   SocketReportSchema,
   SocketRequestChatSchema,
   SocketTypingSchema,
@@ -12,10 +13,11 @@ import {
   recordRoomCreated,
   recordRoomEnded,
   recordSafetyEvent,
+  updateSessionLanguage,
   updateSessionRoom,
   verifySessionToken,
 } from '../services/sessionService.js';
-import { checkSafetyServerSide } from '../services/aiOrchestrator.js';
+import { checkSafetyServerSide, translateTextServerSide } from '../services/aiOrchestrator.js';
 import { CRISIS_HELPLINES } from '../config/constants.js';
 
 const DEFAULT_RECONNECT_GRACE_MS = Number(process.env.RECONNECT_GRACE_MS || 30_000);
@@ -24,6 +26,11 @@ export function registerSocketHandlers(io, matchmaking, options = {}) {
   const reconnectGraceMs = Number.isFinite(options.reconnectGraceMs)
     ? options.reconnectGraceMs
     : DEFAULT_RECONNECT_GRACE_MS;
+  const translateFn =
+    typeof options.translationService?.translateMessage === 'function'
+      ? (args) => options.translationService.translateMessage(args)
+      : ({ text, sourceLanguage, targetLanguage }) =>
+          translateTextServerSide(text, targetLanguage, sourceLanguage);
 
   const messageLimiter = createSocketRateLimiter({ maxEvents: 15, windowMs: 10_000 });
   const matchLimiter = createSocketRateLimiter({ maxEvents: 10, windowMs: 10_000 });
@@ -174,6 +181,24 @@ export function registerSocketHandlers(io, matchmaking, options = {}) {
       socket.to(user.roomId).emit('typing', { isTyping: parsed.data.isTyping });
     });
 
+    socket.on('update-language', async (payload, ack) => {
+      const respond = typeof ack === 'function' ? ack : () => {};
+      const user = matchmaking.getBySocket(socket.id);
+      if (!user) return respond({ ok: false, error: 'Session not found.' });
+      const parsed = SocketLanguageSchema.safeParse(payload);
+      if (!parsed.success) {
+        return respond({ ok: false, error: 'Unsupported language.' });
+      }
+      user.language = parsed.data.language;
+      await updateSessionLanguage(user.sessionId, parsed.data.language);
+      if (user.roomId) {
+        socket.to(user.roomId).emit('peer-language-updated', { language: parsed.data.language });
+      } else {
+        publishPeersForTopic(user.topic);
+      }
+      return respond({ ok: true, language: parsed.data.language });
+    });
+
     socket.on('chat-message', async (payload, ack) => {
       const respond = typeof ack === 'function' ? ack : () => {};
 
@@ -214,12 +239,28 @@ export function registerSocketHandlers(io, matchmaking, options = {}) {
 
       const msgId = crypto.randomUUID();
       const sentAt = new Date().toISOString();
+      const peer = user.peerSessionId ? matchmaking.getBySessionId(user.peerSessionId) : null;
+      const sourceLanguage = parsed.data.language || user.language;
+      const targetLanguage = peer?.language || sourceLanguage;
+
+      // Translate after Tier 1 safety check, only when needed, never discarding original text.
+      const translation = await translateFn({
+        text: safety.redactedText,
+        sourceLanguage,
+        targetLanguage,
+      });
+
       const outgoing = {
         id: msgId,
         clientMsgId: parsed.data.clientMsgId || null,
         senderAlias: user.alias,
-        language: parsed.data.language || user.language,
+        language: translation.sourceLanguage || sourceLanguage,
         text: safety.redactedText,
+        originalText: safety.redactedText,
+        translatedText: translation.translatedText || null,
+        sourceLanguage: translation.sourceLanguage || sourceLanguage,
+        targetLanguage: translation.targetLanguage || targetLanguage,
+        translationStatus: translation.translationStatus || 'unavailable',
         requiresHelpline: safety.requiresHelpline,
         sentAt,
       };
@@ -235,6 +276,9 @@ export function registerSocketHandlers(io, matchmaking, options = {}) {
         redacted: !safety.isSafe,
         redactedText: safety.redactedText,
         requiresHelpline: safety.requiresHelpline,
+        sourceLanguage: outgoing.sourceLanguage,
+        targetLanguage: outgoing.targetLanguage,
+        translationStatus: outgoing.translationStatus,
       });
     });
 

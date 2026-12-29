@@ -10,6 +10,7 @@ import { apiLimiter } from './middleware/rateLimit.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import healthRouter from './routes/health.js';
 import { createSessionsRouter } from './routes/sessions.js';
+import { createAudioRouter } from './routes/audio.js';
 import aiRouter from './routes/ai.js';
 import { MatchmakingService } from './services/matchmakingService.js';
 import { registerSocketHandlers } from './sockets/index.js';
@@ -41,6 +42,7 @@ export function createAppServer(options = {}) {
     createSessionsRouter({ matchmaking, onSessionClosed: forceCloseSession })
   );
   app.use('/api/v1/ai', aiRouter);
+  app.use('/api/v1/audio', createAudioRouter({ sttService: options.sttService }));
 
   // Centralized 404 & error handlers
   app.use(notFoundHandler);

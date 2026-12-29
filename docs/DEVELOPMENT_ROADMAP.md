@@ -47,13 +47,14 @@ flowchart LR
 - Expand collision-safe server alias shuffling and graceful peer-left rematch UX.
 - Full verification against live MongoDB Atlas (TTL expiration, reconnect, zero message persistence).
 
-## Phase 3 — Multilingual AI and Voice *(Future)*
-- Automatic source-language detection combined with tone-preserving translation across P0 languages (`en`, `hi`, `te`, `ta`, `hinglish`).
-- Full UI localization beyond `Navbar` and `Hero`.
-- P1 language review (`kn`, `bn`).
-- Configurable hosted Whisper-compatible API backend proxy (`/api/v1/audio/transcribe`) with bounded clip size, zero audio retention, explicit consent, and user review before send; keep browser Web Speech API as fallback.
+## Phase 3 — Multilingual AI and Voice *(Complete — Pending Live Provider Credentials)*
+- Automatic source-language detection + manual override across P0 languages (`en`, `hi`, `te`, `ta`, `hinglish`); P1 (`kn`, `bn`) unchanged.
+- Dedicated `translationService.js` with tone/meaning preservation, Hinglish distinction, same-language skip, bounded cache, 8 s timeout, max 1 transient retry, and Zod validation.
+- Real-time Socket.IO integration delivering `originalText` + `translatedText` + `translationStatus` with per-message toggle and honest failure fallback.
+- Configurable Whisper-compatible STT backend proxy (`/api/v1/audio/transcribe`), in-memory processing only, explicit user review before send.
+- Browser `speechSynthesis` TTS playback replacing the old `setTimeout` stub.
 
-## Phase 4 — AI Safety Engine *(Future)*
+## Phase 4 — AI Safety Engine *(Awaiting Approval)*
 - Expand Tier 1 multilingual rules (harassment, bullying, high-risk medical misinformation, Hinglish/Indic transliterations).
 - Full Tier 2 structured Gemini safety classifier with conservative `max(tier1, tier2)` merge policy.
 - Non-medical advisory badges for risky medical claims; refined false-positive/false-negative handling.

@@ -101,6 +101,8 @@ When `selfHarm` severity is `medium` or `high`:
 
 ## 5. AI Safety Testing Plan (Phase 2+)
 
+> **Phase 3 Preservation Note:** Existing Tier 1 deterministic safety screening runs on the original message **before** translation, and voice transcriptions return to the user's input box so sending passes through the exact same validation and safety pipeline. Phase 4's advanced AI safety classifier is not yet implemented.
+
 Before releasing safety features, maintain an automated regression suite containing:
 - **Positive crisis cases** across English, Hindi, Telugu (including `చనిపోవాలి`), Tamil, and Hinglish.
 - **Idiomatic / metaphor negative cases** (should not hard-block).

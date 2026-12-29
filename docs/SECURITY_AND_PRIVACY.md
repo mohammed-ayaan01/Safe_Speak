@@ -74,7 +74,7 @@
 ### 2.10 Data Retention & Deletion
 - [ ] Configure MongoDB TTL indexes on `AnonymousSessions`, `ChatRooms`, `MatchingMetadata`, and `UserPreferences` so expired records purge automatically.
 - [ ] **Default MVP policy:** Ephemeral-by-default messages (do **not** persist peer chat message bodies unless explicitly needed and consented to; relay in memory via Socket.IO).
-- [ ] Raw audio uploaded for Whisper transcription must be processed in memory (or immediately unlinked temp buffer) and **never stored**.
+- [x] Raw audio uploaded for Whisper transcription must be processed in memory (`express.raw` + Node `FormData`/`Blob` in `server/routes/audio.js` & `server/services/sttService.js`) and **never stored**.
 - [ ] Anonymized `SafetyEvents` (category, severity, timestamp — no raw message body by default) retained for bounded review window (e.g., 30 days).
 
 ### 2.11 Encryption in Transit and at Rest
