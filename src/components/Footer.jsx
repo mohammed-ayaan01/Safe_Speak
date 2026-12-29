@@ -25,10 +25,10 @@ export default function Footer() {
 
             <div className="flex items-center gap-4 text-emerald-400 font-semibold">
               <span className="flex items-center gap-1">
-                <ShieldCheck className="w-4 h-4" /> 100% Anonymity Pledge
+                <ShieldCheck className="w-4 h-4" /> Privacy-First Design
               </span>
               <span>•</span>
-              <span>Zero Log Storage</span>
+              <span>Ephemeral Peer Relay</span>
             </div>
           </div>
 
@@ -54,9 +54,9 @@ export default function Footer() {
             <ul className="space-y-2 text-slate-400">
               <li>React 18 + Vite</li>
               <li>Node.js + Socket.IO</li>
-              <li>Gemini Multilingual LLM</li>
-              <li>Whisper STT Model</li>
-              <li>End-to-End Ephemeral Sockets</li>
+              <li>Server-Side Gemini API</li>
+              <li>MongoDB Atlas (TTL Metadata)</li>
+              <li>TLS/WSS Ephemeral Relay</li>
             </ul>
           </div>
 

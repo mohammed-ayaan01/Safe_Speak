@@ -49,7 +49,7 @@ export default function Navbar({ onGetStarted, selectedLang, setSelectedLang }) 
                 Safe<span className="text-emerald-600">Speak</span>
               </span>
               <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                100% Anonymous
+                Anonymous
               </span>
             </div>
             <p className="text-[11px] text-slate-500 -mt-0.5 font-medium">Speak Freely, Be Heard</p>

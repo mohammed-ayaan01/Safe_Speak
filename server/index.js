@@ -1,33 +1,94 @@
 import { createServer } from 'node:http';
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import { Server } from 'socket.io';
+import { env } from './config/env.js';
+import { expressCorsOptions, socketCorsOptions } from './config/cors.js';
+import { connectDatabase, disconnectDatabase } from './config/db.js';
+import { apiLimiter } from './middleware/rateLimit.js';
+import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import healthRouter from './routes/health.js';
+import { createSessionsRouter } from './routes/sessions.js';
+import aiRouter from './routes/ai.js';
+import { MatchmakingService } from './services/matchmakingService.js';
+import { registerSocketHandlers } from './sockets/index.js';
 
-const app = express();
-app.use(cors());
-app.get('/health', (_request, response) => response.json({ ok: true }));
-const httpServer = createServer(app);
-const io = new Server(httpServer, { cors: { origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173', methods: ['GET', 'POST'] } });
-const users = new Map();
+export function createAppServer(options = {}) {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(helmet());
+  app.use(cors(expressCorsOptions));
+  app.use(express.json({ limit: '32kb' }));
 
-function peersFor(socketId) {
-  const user = users.get(socketId);
-  if (!user) return [];
-  return [...users.entries()].filter(([id, candidate]) => id !== socketId && !candidate.roomId && candidate.topic === user.topic).map(([id, candidate]) => ({ id, alias: candidate.alias, language: candidate.language, emoji: candidate.emoji || '💚' }));
-}
-function publishPeers(topic) { for (const [id, user] of users) if (user.topic === topic && !user.roomId) io.to(id).emit('peer-list', peersFor(id)); }
-
-io.on('connection', (socket) => {
-  socket.on('register', (profile) => { if (!profile?.alias || !profile?.topic || !profile?.language) return; users.set(socket.id, { alias: profile.alias, topic: profile.topic, language: profile.language, emoji: profile.emoji }); socket.emit('peer-list', peersFor(socket.id)); publishPeers(profile.topic); });
-  socket.on('find-peers', () => socket.emit('peer-list', peersFor(socket.id)));
-  socket.on('request-chat', ({ peerId }) => {
-    const requester = users.get(socket.id); const peer = users.get(peerId);
-    if (!requester || !peer || requester.roomId || peer.roomId || requester.topic !== peer.topic) return socket.emit('match-error', 'That peer is no longer available. Please choose another peer.');
-    const roomId = `room:${socket.id}:${peerId}`; requester.roomId = roomId; peer.roomId = roomId; socket.join(roomId); io.sockets.sockets.get(peerId)?.join(roomId);
-    socket.emit('chat-started', { roomId, peer: { id: peerId, ...peer } }); io.to(peerId).emit('chat-started', { roomId, peer: { id: socket.id, ...requester } }); publishPeers(requester.topic);
+  const httpServer = createServer(app);
+  const io = new Server(httpServer, {
+    cors: socketCorsOptions,
+    maxHttpBufferSize: 64 * 1024, // 64 KB cap for chat socket messages
   });
-  socket.on('chat-message', ({ text, language }) => { const user = users.get(socket.id); if (!user?.roomId || typeof text !== 'string' || !text.trim()) return; socket.to(user.roomId).emit('chat-message', { id: `${socket.id}-${Date.now()}`, senderAlias: user.alias, language: language || user.language, text: text.trim() }); });
-  socket.on('leave-chat', () => { const user = users.get(socket.id); if (!user?.roomId) return; const roomId = user.roomId; for (const candidate of users.values()) if (candidate.roomId === roomId) candidate.roomId = null; io.to(roomId).emit('peer-left'); publishPeers(user.topic); });
-  socket.on('disconnect', () => { const user = users.get(socket.id); users.delete(socket.id); if (user) { if (user.roomId) io.to(user.roomId).emit('peer-left'); publishPeers(user.topic); } });
-});
-httpServer.listen(Number(process.env.PORT || 3001), () => console.log('SafeSpeak Socket.IO server listening on port 3001'));
+
+  const matchmaking = new MatchmakingService();
+  const { forceCloseSession } = registerSocketHandlers(io, matchmaking, options);
+
+  // Health endpoints (unthrottled for probes)
+  app.use('/health', healthRouter);
+  app.use('/api/v1/health', healthRouter);
+
+  // Rate-limited REST API routes
+  app.use('/api/v1', apiLimiter);
+  app.use(
+    '/api/v1/sessions',
+    createSessionsRouter({ matchmaking, onSessionClosed: forceCloseSession })
+  );
+  app.use('/api/v1/ai', aiRouter);
+
+  // Centralized 404 & error handlers
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+
+  return { app, httpServer, io, matchmaking };
+}
+
+async function start() {
+  for (const warning of env.warnings) {
+    console.warn(`[Config Warning] ${warning}`);
+  }
+
+  try {
+    await connectDatabase();
+  } catch (err) {
+    console.error('[DB] Startup connection failed:', err.message);
+    if (env.NODE_ENV === 'production') {
+      process.exit(1);
+    }
+    console.warn('[DB] Continuing in non-production mode without active DB connection.');
+  }
+
+  const { httpServer, io } = createAppServer();
+
+  httpServer.listen(env.PORT, () => {
+    console.log(`SafeSpeak server listening on port ${env.PORT} (${env.NODE_ENV})`);
+  });
+
+  const shutdown = (signal) => {
+    console.log(`\n[Server] Received ${signal}. Shutting down gracefully...`);
+    io.close();
+    httpServer.close(async () => {
+      await disconnectDatabase();
+      console.log('[Server] Shutdown complete.');
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 5000).unref();
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}
+
+// Start server only when executed directly (allows automated tests to import createAppServer)
+const isDirectRun =
+  process.argv[1] && process.argv[1].replace(/\\/g, '/').endsWith('server/index.js');
+
+if (isDirectRun) {
+  start();
+}

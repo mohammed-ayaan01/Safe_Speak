@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { checkMessageSafety, chatWithCompanion, translateMessage } from '../utils/gemini';
 
-export default function ChatRoom({ session, socket, onLeaveSession }) {
+export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPeer }) {
   const [activeTab, setActiveTab] = useState('peer'); // 'peer' | 'ai'
   const [peerMessages, setPeerMessages] = useState([]);
   const [aiMessages, setAiMessages] = useState([]);
@@ -14,10 +14,16 @@ export default function ChatRoom({ session, socket, onLeaveSession }) {
   const [isRecording, setIsRecording] = useState(false);
   const [recordTimer, setRecordTimer] = useState(0);
   const [isTyping, setIsTyping] = useState(false);
+  const [peerTyping, setPeerTyping] = useState(false);
+  const [peerStatus, setPeerStatus] = useState('online'); // 'online' | 'reconnecting' | 'offline'
+  const [conversationEnded, setConversationEnded] = useState(false);
+  const [endedReason, setEndedReason] = useState('');
+  const [chatError, setChatError] = useState('');
   const [showSosModal, setShowSosModal] = useState(false);
   const [activeLang, setActiveLang] = useState(session?.language || 'Hindi');
   const [playingAudioId, setPlayingAudioId] = useState(null);
   const [wsConnected, setWsConnected] = useState(Boolean(socket?.connected));
+  const typingTimeoutRef = useRef(null);
 
   const messagesEndRef = useRef(null);
   const recognitionRef = useRef(null);
@@ -27,22 +33,28 @@ export default function ChatRoom({ session, socket, onLeaveSession }) {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
-  // Initial welcome messages based on chosen topic
+  // Reset peer messages only when entering a brand new room/session
+  useEffect(() => {
+    setPeerMessages([]);
+    setConversationEnded(false);
+    setEndedReason('');
+    setPeerTyping(false);
+    setPeerStatus('online');
+    setChatError('');
+  }, [session?.roomId]);
+
+  // Initial AI Companion welcome message (not a medical professional)
   useEffect(() => {
     const userLang = activeLang;
-    setPeerMessages([]);
-
-    // Initial AI Health Assistant history
     setAiMessages([
       {
         id: 101,
         sender: 'ai',
-        text: `Hello ${session?.alias || 'Friend'}. I am your non-judgmental SafeSpeak AI Companion. You are completely anonymous here. I'm here to listen, support you with coping strategies for ${session?.topic || 'your health'}, or just walk you through a calming breathing exercise in ${userLang}. What's on your mind?`,
-        translatedText: `नमस्ते ${session?.alias || 'मित्र'}। मैं आपका गैर-निर्णयात्मक (non-judgmental) SafeSpeak AI साथी हूँ। आप यहाँ 100% गोपनीय हैं। मैं आपकी बात सुनने, समझने और सहायता करने के लिए यहाँ हूँ।`,
+        text: `Hello ${session?.alias || 'Friend'}. I am your SafeSpeak AI Companion — an automated support tool, not a medical professional or emergency service. I'm here to listen, share gentle grounding exercises for ${session?.topic || 'your wellbeing'}, and help in ${userLang}. What's on your mind?`,
         time: 'Just now',
       }
     ]);
-  }, [session, activeLang]);
+  }, [session?.sessionId, session?.alias, session?.topic, activeLang]);
 
   useEffect(() => {
     scrollToBottom();
@@ -64,21 +76,25 @@ export default function ChatRoom({ session, socket, onLeaveSession }) {
   // Socket.IO delivers messages only to the matched room.
   useEffect(() => {
     if (!socket) return;
-    const onConnect = () => setWsConnected(true);
-    const onDisconnect = () => setWsConnected(false);
+    const onConnect = () => { setWsConnected(true); setChatError(''); };
+    const onDisconnect = () => { setWsConnected(false); setPeerTyping(false); };
+    const onTyping = ({ isTyping: typing }) => setPeerTyping(Boolean(typing));
+    const onPeerStatus = ({ status }) => setPeerStatus(status || 'online');
     const onMessage = async (data) => {
       try {
-            // Check safety of peer message
-            const safetyRes = await checkMessageSafety(data.text);
-            const verifiedText = safetyRes.redactedText;
-
-            // Translate incoming peer message to user's language using Gemini
+            // Messages are screened server-side before relay; translate into user's preferred language
+            const verifiedText = data.text;
             let translated = verifiedText;
             if (data.language !== activeLang) {
               const translationRes = await translateMessage(verifiedText, activeLang);
               translated = translationRes.translatedText;
             }
 
+            if (data.requiresHelpline) {
+              setShowSosModal(true);
+            }
+
+            setPeerTyping(false);
             setPeerMessages((prev) => [
               ...prev,
               {
@@ -89,54 +105,43 @@ export default function ChatRoom({ session, socket, onLeaveSession }) {
                 originalLang: data.language,
                 translatedText: translated,
                 translatedLang: activeLang,
-                time: 'Just now'
+                time: data.sentAt ? new Date(data.sentAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Just now'
               }
             ]);
       } catch (err) { console.error('Could not process incoming chat message:', err); }
     };
-    const onPeerLeft = () => setPeerMessages((messages) => [...messages, { id: Date.now(), sender: 'peer', senderAlias: 'SafeSpeak', originalText: 'Your peer has left the chat.', originalLang: 'English', translatedText: 'Your peer has left the chat.', translatedLang: activeLang, time: 'Just now' }]);
-    socket.on('connect', onConnect); socket.on('disconnect', onDisconnect); socket.on('chat-message', onMessage); socket.on('peer-left', onPeerLeft);
-    setWsConnected(socket.connected);
-    return () => { socket.off('connect', onConnect); socket.off('disconnect', onDisconnect); socket.off('chat-message', onMessage); socket.off('peer-left', onPeerLeft); };
-  }, [socket, session, activeLang]);
-
-  // Topic replies helper for local simulation fallback
-  const getSimulatedPeerText = (topic, lang) => {
-    const replies = {
-      'Stress & Anxiety': {
-        Telugu: 'నేను అర్థం చేసుకోగలను. కొన్నిసార్లు ఊపిరి పీల్చుకోవడం కూడా కష్టంగా అనిపిస్తుంది. మీరు ఒంటరిగా లేరు.',
-        Hindi: 'मैं समझ सकता हूँ। कभी-कभी साँस लेना भी भारी लगता है। आप अकेले नहीं हैं, हम सब मिलकर सामना करेंगे।',
-        English: 'I completely understand. Sometimes even breathing feels heavy. You are not alone, we are in this together.'
-      },
-      'Body Image & Dysmorphia': {
-        Telugu: 'మనం సోషల్ మీడియాలో చూసేది నిజం కాదు. మనల్ని మనం ప్రేమించుకోవడం ముఖ్యం.',
-        Hindi: 'सोशल मीडिया पर जो दिखता है वह सच नहीं है। हमें खुद से प्यार करना सीखना होगा।',
-        English: 'What we see on social media isn\'t real. We have to learn to be gentle and love ourselves.'
-      },
-      'Addiction & Relapse Recovery': {
-        Telugu: 'ప్రతి రోజు ఒక కొత్త అవకాశం. ఆశ కోల్పోకండి, మనం దీనిని దాటగలం.',
-        Hindi: 'हर दिन एक नई शुरुआत है। हिम्मत मत हारो, हम इससे जरूर बाहर निकलेंगे।',
-        English: 'Every single day is a fresh start. Don\'t lose hope, we can beat this craving loop.'
-      },
-      'Loneliness & Depression': {
-        Telugu: 'నాతో మాట్లాడినందుకు ధన్యవాదాలు. ఇక్కడ ఒంటరితనం లేదు, నేను మీతో ఉన్నాను.',
-        Hindi: 'मुझसे बात करने के लिए धन्यवाद। आप यहाँ अकेले नहीं हैं, मैं आपके साथ हूँ।',
-        English: 'Thank you for sharing. You are not alone here, I am listening to you.'
-      },
-      'Family & Relationship Pressure': {
-        Telugu: 'కుటుంబ ఒత్తిడి తట్టుకోవడం చాలా కష్టం. మీ పరిమితులను కాపాడుకోండి.',
-        Hindi: 'परिवार का दबाव झेलना बहुत कठिन होता है। अपनी सीमाओं को बनाए रखना सीखें।',
-        English: 'Dealing with family pressure is exhausting. Remember to set your boundaries gently.'
-      },
-      'Confidential Health Questions': {
-        Telugu: 'ఇది పూర్తిగా సురక్షితమైన స్థలం. మీ ప్రశ్నలను నిస్సందేహంగా అడగండి.',
-        Hindi: 'यह पूरी तरह से सुरक्षित जगह है। अपनी बातें बिना किसी हिचकिचाहट के साझा करें।',
-        English: 'This is a completely safe space. Feel free to share your concerns without hesitation.'
-      }
+    const onSafetyAlert = () => setShowSosModal(true);
+    const onPeerLeft = (payload) => {
+      const reason = payload?.reason || 'user_left';
+      setConversationEnded(true);
+      setEndedReason(reason);
+      setPeerStatus('offline');
+      setPeerTyping(false);
+      const label =
+        reason === 'disconnect' ? 'Your peer disconnected and the conversation has ended.' :
+        reason === 'reported' ? 'This conversation was ended for safety review.' :
+        reason === 'blocked' ? 'This conversation has ended.' :
+        'Your peer has left the conversation.';
+      setPeerMessages((messages) => [...messages, { id: `sys-${Date.now()}`, sender: 'peer', senderAlias: 'SafeSpeak', originalText: label, originalLang: 'English', translatedText: label, translatedLang: activeLang, time: 'Now' }]);
     };
-    const topicReplies = replies[topic] || replies['Stress & Anxiety'];
-    return topicReplies[lang] || topicReplies['English'];
-  };
+    socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
+    socket.on('typing', onTyping);
+    socket.on('peer-status', onPeerStatus);
+    socket.on('chat-message', onMessage);
+    socket.on('safety-alert', onSafetyAlert);
+    socket.on('peer-left', onPeerLeft);
+    setWsConnected(socket.connected);
+    return () => {
+      socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
+      socket.off('typing', onTyping);
+      socket.off('peer-status', onPeerStatus);
+      socket.off('chat-message', onMessage);
+      socket.off('safety-alert', onSafetyAlert);
+      socket.off('peer-left', onPeerLeft);
+    };
+  }, [socket, session, activeLang]);
 
   const handleToggleRecord = () => {
     if (isRecording) { recognitionRef.current?.stop(); return; }
@@ -152,60 +157,134 @@ export default function ChatRoom({ session, socket, onLeaveSession }) {
     recognitionRef.current = recognition; recognition.start();
   };
 
+  const handleInputChange = (e) => {
+    const val = e.target.value;
+    setInputText(val);
+    if (activeTab === 'peer' && wsConnected && socket && !conversationEnded) {
+      socket.emit('typing', { isTyping: Boolean(val.trim()) });
+      clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = setTimeout(() => {
+        socket.emit('typing', { isTyping: false });
+      }, 1500);
+    }
+  };
+
+  const handleBlockPeer = () => {
+    if (!socket || conversationEnded) return;
+    if (!window.confirm('Block this peer and end the conversation? You will not be matched with them again in this session.')) return;
+    socket.emit('block-peer', (ack) => {
+      if (!ack?.ok) {
+        setChatError(ack?.error || 'Could not block peer right now.');
+      } else {
+        setConversationEnded(true);
+        setEndedReason('blocked');
+      }
+    });
+  };
+
+  const handleReportPeer = () => {
+    if (!socket || conversationEnded) return;
+    if (!window.confirm('Report this peer for unsafe behavior and end the conversation? No full transcript will be stored.')) return;
+    socket.emit('report-peer', { category: 'harassment' }, (ack) => {
+      if (!ack?.ok) {
+        setChatError(ack?.error || 'Could not submit report right now.');
+      } else {
+        setConversationEnded(true);
+        setEndedReason('reported');
+      }
+    });
+  };
+
   const handleSendMessage = async () => {
     if (!inputText.trim()) return;
+    if (activeTab === 'peer' && conversationEnded) return;
 
     const currentInput = inputText.trim();
     setInputText('');
-
-    // Perform Safety / Self-Harm check via Gemini
-    const safetyRes = await checkMessageSafety(currentInput);
-    const finalInputText = safetyRes.redactedText;
-
-    if (!safetyRes.isSafe || safetyRes.requiresHelpline) {
-      setShowSosModal(true);
+    setChatError('');
+    if (activeTab === 'peer' && socket) {
+      clearTimeout(typingTimeoutRef.current);
+      socket.emit('typing', { isTyping: false });
     }
 
     if (activeTab === 'peer') {
-      const peerLangName = session?.matchedPeer?.language || 'Telugu';
+      if (!wsConnected || !socket) {
+        setChatError('You are currently disconnected. Please wait while we reconnect.');
+        return;
+      }
 
-      // Translate user's message to peer's language using Gemini
-      const translationRes = await translateMessage(finalInputText, peerLangName);
-      const translatedText = translationRes.translatedText;
+      const clientMsgId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const peerLangName = session?.matchedPeer?.language || 'English';
 
-      const newMsg = {
-        id: Date.now(),
+      const optimisticMsg = {
+        id: clientMsgId,
+        clientMsgId,
         sender: 'user',
         senderAlias: session?.alias || 'You',
-        originalText: finalInputText,
+        originalText: currentInput,
         originalLang: activeLang,
-        translatedText: translatedText,
+        translatedText: currentInput,
         translatedLang: peerLangName,
-        time: 'Just now',
+        status: 'sending',
+        time: 'Sending…',
       };
-      setPeerMessages((prev) => [...prev, newMsg]);
+      setPeerMessages((prev) => [...prev, optimisticMsg]);
 
-      if (wsConnected && socket) socket.emit('chat-message', { language: activeLang, text: finalInputText });
+      socket.emit('chat-message', { language: activeLang, text: currentInput, clientMsgId }, async (ack) => {
+        if (!ack?.ok) {
+          setChatError(ack?.error || 'Message could not be delivered.');
+          setPeerMessages((prev) =>
+            prev.map((m) => (m.clientMsgId === clientMsgId ? { ...m, status: 'failed', time: 'Failed' } : m))
+          );
+          return;
+        }
+
+        if (ack.requiresHelpline) {
+          setShowSosModal(true);
+        }
+
+        const safeText = ack.redactedText || currentInput;
+        const deliveredTime = ack.sentAt
+          ? new Date(ack.sentAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          : 'Delivered';
+
+        setPeerMessages((prev) =>
+          prev.map((m) =>
+            m.clientMsgId === clientMsgId
+              ? {
+                  ...m,
+                  id: ack.id || clientMsgId,
+                  originalText: safeText,
+                  translatedText: safeText,
+                  status: 'delivered',
+                  time: deliveredTime,
+                }
+              : m
+          )
+        );
+      });
 
     } else {
       // 2. User message in AI Companion Chat
       const userAiMsg = {
         id: Date.now(),
         sender: 'user',
-        text: finalInputText,
+        text: currentInput,
         time: 'Just now',
       };
       setAiMessages((prev) => [...prev, userAiMsg]);
 
-      // Ask Gemini for a contextual companion response, with a local fallback.
       setIsTyping(true);
       const companionRes = await chatWithCompanion(
-        finalInputText,
+        currentInput,
         session?.topic,
         activeLang,
         aiMessages
       );
       setIsTyping(false);
+      if (companionRes.requiresHelpline) {
+        setShowSosModal(true);
+      }
       setAiMessages((prev) => [
         ...prev,
         {
@@ -305,6 +384,25 @@ export default function ChatRoom({ session, socket, onLeaveSession }) {
             <span>Translating in: {activeLang}</span>
           </div>
 
+          {activeTab === 'peer' && !conversationEnded && (
+            <>
+              <button
+                onClick={handleBlockPeer}
+                className="p-2 rounded-full bg-slate-100 text-slate-600 hover:bg-amber-50 hover:text-amber-700 border border-slate-200 transition-colors text-[11px] font-semibold hidden sm:flex"
+                title="Block peer and end chat"
+              >
+                Block
+              </button>
+              <button
+                onClick={handleReportPeer}
+                className="p-2 rounded-full bg-slate-100 text-slate-600 hover:bg-rose-50 hover:text-rose-700 border border-slate-200 transition-colors text-[11px] font-semibold hidden sm:flex"
+                title="Report peer and end chat"
+              >
+                Report
+              </button>
+            </>
+          )}
+
           <button
             onClick={() => setShowSosModal(true)}
             className="p-2 rounded-full bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200 transition-colors flex items-center gap-1 text-xs font-bold"
@@ -332,9 +430,9 @@ export default function ChatRoom({ session, socket, onLeaveSession }) {
           </div>
           {activeTab === 'peer' && (
             <div className="flex items-center gap-1.5 sm:ml-2 sm:pl-2 sm:border-l border-emerald-200/80">
-              <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+              <span className={`w-1.5 h-1.5 rounded-full ${conversationEnded ? 'bg-slate-400' : !wsConnected || peerStatus === 'reconnecting' ? 'bg-amber-500 animate-pulse' : peerStatus === 'offline' ? 'bg-rose-500' : 'bg-emerald-500 animate-pulse'}`} />
               <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider">
-                {wsConnected ? 'Socket.IO Connected' : 'Reconnecting…'}
+                {conversationEnded ? 'Ended' : !wsConnected ? 'Reconnecting…' : peerStatus === 'reconnecting' ? 'Peer Reconnecting…' : peerStatus === 'offline' ? 'Peer Offline' : 'Connected'}
               </span>
             </div>
           )}
@@ -353,6 +451,11 @@ export default function ChatRoom({ session, socket, onLeaveSession }) {
                 <span>{msg.senderAlias}</span>
                 <span>•</span>
                 <span>{msg.time}</span>
+                {msg.sender === 'user' && msg.status && (
+                  <span className={`text-[10px] font-semibold ${msg.status === 'failed' ? 'text-rose-600' : msg.status === 'sending' ? 'text-amber-600' : 'text-emerald-600'}`}>
+                    • {msg.status === 'sending' ? 'Sending' : msg.status === 'failed' ? 'Failed' : 'Delivered'}
+                  </span>
+                )}
               </div>
 
               <div
@@ -420,10 +523,41 @@ export default function ChatRoom({ session, socket, onLeaveSession }) {
           ))}
 
           {/* Typing Indicator */}
-          {isTyping && (
+          {(isTyping || (activeTab === 'peer' && peerTyping)) && (
             <div className="flex items-center gap-2 p-3 rounded-2xl bg-white border border-slate-200 w-fit text-xs text-slate-500 shadow-sm animate-pulse">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-              <span>{activeTab === 'peer' ? `${session?.matchedPeer?.alias || 'Peer'} is typing in Telugu...` : 'SafeSpeak AI is crafting empathetic response...'}</span>
+              <span>{activeTab === 'peer' ? `${session?.matchedPeer?.alias || 'Peer'} is typing...` : 'SafeSpeak AI is crafting a supportive response...'}</span>
+            </div>
+          )}
+
+          {chatError && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 flex-shrink-0" />
+              <span>{chatError}</span>
+            </div>
+          )}
+
+          {activeTab === 'peer' && conversationEnded && (
+            <div className="p-4 rounded-2xl bg-slate-100 border border-slate-200 text-center space-y-2">
+              <p className="text-xs font-semibold text-slate-700">
+                Conversation ended{endedReason ? ` (${endedReason.replace('_', ' ')})` : ''}.
+              </p>
+              <div className="flex items-center justify-center gap-3">
+                {onFindNewPeer && (
+                  <button
+                    onClick={onFindNewPeer}
+                    className="px-4 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                  >
+                    Find New Peer
+                  </button>
+                )}
+                <button
+                  onClick={onLeaveSession}
+                  className="px-4 py-1.5 rounded-full bg-white border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50"
+                >
+                  End Session
+                </button>
+              </div>
             </div>
           )}
 
@@ -482,8 +616,9 @@ export default function ChatRoom({ session, socket, onLeaveSession }) {
             <input
               type="text"
               value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
+              onChange={handleInputChange}
               onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
+              disabled={activeTab === 'peer' && conversationEnded}
               placeholder={
                 activeTab === 'peer'
                   ? `Type freely in ${activeLang} (Hindi, Telugu, Tamil, Hinglish, English)...`
@@ -495,7 +630,7 @@ export default function ChatRoom({ session, socket, onLeaveSession }) {
             {/* Send Button */}
             <button
               onClick={handleSendMessage}
-              disabled={!inputText.trim()}
+              disabled={!inputText.trim() || (activeTab === 'peer' && conversationEnded)}
               className="p-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 disabled:cursor-not-allowed shadow-md shadow-emerald-600/20 transition-all"
             >
               <Send className="w-4 h-4" />
@@ -507,7 +642,7 @@ export default function ChatRoom({ session, socket, onLeaveSession }) {
 
           <div className="mt-2 text-center text-[10px] text-slate-400 flex items-center justify-center gap-2">
             <ShieldCheck className="w-3 h-3 text-emerald-600" />
-            <span>End-to-End Ephemeral • Zero Identity Logs • Auto-destructs upon leaving</span>
+            <span>Encrypted in transit (TLS/WSS) • Ephemeral peer relay • Not a medical service</span>
           </div>
 
         </div>
