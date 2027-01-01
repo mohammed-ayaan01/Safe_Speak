@@ -21,18 +21,25 @@ router.use(aiLimiter, requireSession);
 
 router.post('/safety-check', validateBody(SafetyCheckSchema), async (req, res, next) => {
   try {
-    const result = await checkSafetyServerSide(req.validatedBody.text);
-    if (result.requiresHelpline) {
+    const language = req.validatedBody.language || req.session.language;
+    const result = await checkSafetyServerSide(req.validatedBody.text, { language });
+    if (result.severityLevel >= 2) {
       await recordSafetyEvent({
         source: 'peer_chat',
-        category: result.category === 'none' ? 'self_harm' : result.category,
-        severity: result.severity === 'none' ? 'high' : result.severity,
-        actionTaken: 'escalate_helpline',
+        category: result.category,
+        severity: result.severity,
+        severityLevel: result.severityLevel,
+        confidenceBand: result.confidenceBand,
+        classificationStatus: result.classificationStatus,
+        actionTaken: result.action,
         detectedBy: result.detectedBy,
-        language: req.validatedBody.language || req.session.language,
+        detectorVersion: result.detectorVersion,
+        language,
       });
     }
-    res.json({ ok: true, ...result });
+    // Never expose internal confidenceBand to ordinary client responses
+    const { confidenceBand: _omit, ...publicResult } = result;
+    res.json({ ok: true, ...publicResult });
   } catch (err) {
     next(err);
   }

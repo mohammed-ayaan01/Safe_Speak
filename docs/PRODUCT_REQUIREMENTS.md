@@ -10,6 +10,10 @@
 
 ## 1. Functional Requirements
 
+> **Phase 4 Status:** FR-017 through FR-022 implemented via `safetyRules.js`, `safetyClassifier.js`, `safetyDecisionEngine.js`, and `crisisInterventionService.js` (automated mock tests passing; live Gemini verification pending `.env`).
+
+> **Phase 5 Status:** FR-023 through FR-025 implemented via `embeddingService.js` and `semanticMatchingService.js` (automated mocked tests passing; live Gemini embedding verification pending `.env`).
+
 ### 1.1 Anonymous Session Management
 
 | ID | Requirement | Priority | Notes |

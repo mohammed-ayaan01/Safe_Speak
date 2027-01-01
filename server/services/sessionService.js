@@ -206,8 +206,12 @@ export async function recordSafetyEvent({
   source,
   category,
   severity,
+  severityLevel = 0,
+  confidenceBand = 'unknown',
+  classificationStatus = 'degraded_rules_only',
   actionTaken,
   detectedBy,
+  detectorVersion = 'rules-v2.0',
   language = 'unknown',
 }) {
   if (!getDbStatus().connected) return;
@@ -216,9 +220,12 @@ export async function recordSafetyEvent({
     source,
     category,
     severity,
+    severityLevel,
+    confidenceBand,
+    classificationStatus,
     actionTaken,
     detectedBy,
-    detectorVersion: 'rules-v1.0',
+    detectorVersion,
     language,
     expiresAt,
   }).catch((err) => console.warn('[DB] Failed to record anonymized safety event:', err.message));

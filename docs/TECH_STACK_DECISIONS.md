@@ -59,6 +59,8 @@
 
 ---
 
+**Embedding Model (Phase 5 Verified):** `gemini-embedding-001` via `@google/genai` `ai.models.embedContent({ model, contents })` (configurable via `GEMINI_EMBEDDING_MODEL`). See `docs/SEMANTIC_MATCHING.md`.
+
 ## 4. Whisper Speech-to-Text Evaluation
 
 | Option | Pros | Cons | Recommendation |

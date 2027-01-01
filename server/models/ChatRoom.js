@@ -12,7 +12,7 @@ const ChatRoomSchema = new mongoose.Schema(
     topic: { type: String, required: true, enum: ALLOWED_TOPICS },
     matchType: {
       type: String,
-      enum: ['topic_exact', 'semantic_vector'],
+      enum: ['topic_exact', 'topic_fallback', 'topic_compatible_match', 'strong_semantic_match', 'semantic_vector'],
       default: 'topic_exact',
     },
     status: {

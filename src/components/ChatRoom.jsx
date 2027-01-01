@@ -31,6 +31,7 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
   const [endedReason, setEndedReason] = useState('');
   const [chatError, setChatError] = useState('');
   const [showSosModal, setShowSosModal] = useState(false);
+  const [safetyNotice, setSafetyNotice] = useState(null); // { category, severityLevel, message, degradedNotice, resources }
   const [activeLang, setActiveLang] = useState(session?.language || 'English');
   const [playingAudioId, setPlayingAudioId] = useState(null);
   const [ttsNotice, setTtsNotice] = useState('');
@@ -62,6 +63,7 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
     setPeerTyping(false);
     setPeerStatus('online');
     setChatError('');
+    setSafetyNotice(null);
   }, [session?.roomId]);
 
   // Stop any active TTS immediately when the conversation ends
@@ -140,6 +142,18 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
         setShowSosModal(true);
       }
 
+      if (data.safetyWarning) {
+        setSafetyNotice({
+          category: data.safetyWarning.category,
+          severityLevel: data.safetyWarning.severityLevel,
+          message: data.safetyWarning.message,
+          degradedNotice:
+            data.classificationStatus === 'degraded_rules_only'
+              ? 'Contextual AI safety check is temporarily unavailable; basic rule-based checks remain active.'
+              : null,
+        });
+      }
+
       setPeerTyping(false);
       setPeerMessages((prev) => [
         ...prev,
@@ -152,13 +166,27 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
           translatedText: hasTranslation ? data.translatedText : null,
           translatedLang: data.targetLanguage || activeLang,
           translationStatus: data.translationStatus || 'unavailable',
+          safetyWarning: data.safetyWarning || null,
           time: data.sentAt
             ? new Date(data.sentAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
             : 'Just now',
         },
       ]);
     };
-    const onSafetyAlert = () => setShowSosModal(true);
+    const onSafetyAlert = (payload) => {
+      if (payload?.requiresHelpline) {
+        setShowSosModal(true);
+      }
+      if (payload?.message || payload?.degradedNotice) {
+        setSafetyNotice({
+          category: payload.category,
+          severityLevel: payload.severityLevel,
+          message: payload.message,
+          degradedNotice: payload.degradedNotice,
+          resources: payload.resources || [],
+        });
+      }
+    };
     const onPeerLeft = (payload) => {
       const reason = payload?.reason || 'user_left';
       setConversationEnded(true);
@@ -711,6 +739,11 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
                     )}
                   </>
                 )}
+                {msg.safetyWarning?.category === 'medical_risk' && (
+                  <div className="mt-2 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[10px] text-amber-900">
+                    Reminder: Peer chat is not medical advice. Consult a qualified doctor before changing medication or treatment.
+                  </div>
+                )}
               </div>
             </div>
           ))}
@@ -747,6 +780,56 @@ export default function ChatRoom({ session, socket, onLeaveSession, onFindNewPee
             <div className="flex items-center gap-2 p-3 rounded-2xl bg-white border border-slate-200 w-fit text-xs text-slate-500 shadow-sm animate-pulse">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
               <span>{activeTab === 'peer' ? `${session?.matchedPeer?.alias || 'Peer'} is typing...` : 'SafeSpeak AI is crafting a supportive response...'}</span>
+            </div>
+          )}
+
+          {safetyNotice && (
+            <div
+              className={`p-3 rounded-xl border text-xs flex items-start justify-between gap-3 ${
+                safetyNotice.severityLevel >= 3
+                  ? 'bg-amber-50 border-amber-300 text-amber-950'
+                  : 'bg-slate-50 border-slate-200 text-slate-700'
+              }`}
+            >
+              <div className="space-y-1">
+                {safetyNotice.message && <p className="font-medium leading-relaxed">{safetyNotice.message}</p>}
+                {safetyNotice.degradedNotice && (
+                  <p className="text-[11px] text-slate-500">{safetyNotice.degradedNotice}</p>
+                )}
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  {safetyNotice.severityLevel >= 2 && (
+                    <button
+                      onClick={() => setShowSosModal(true)}
+                      className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                    >
+                      View Support Resources
+                    </button>
+                  )}
+                  {(safetyNotice.category === 'harassment' || safetyNotice.category === 'violence_threat') && !conversationEnded && (
+                    <>
+                      <button
+                        onClick={handleBlockPeer}
+                        className="text-[11px] font-semibold text-amber-800 hover:underline"
+                      >
+                        Block Peer
+                      </button>
+                      <button
+                        onClick={handleReportPeer}
+                        className="text-[11px] font-semibold text-rose-700 hover:underline"
+                      >
+                        Report
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+              <button
+                onClick={() => setSafetyNotice(null)}
+                className="text-slate-400 hover:text-slate-600 p-0.5"
+                aria-label="Dismiss safety notice"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 

@@ -97,7 +97,8 @@ Stores **anonymized** safety telemetry without raw conversation transcripts or P
 | `createdAt` | `Date` | Yes | Occurrence timestamp. |
 | `expiresAt` | `Date` (TTL index `expireAfterSeconds: 0`) | Yes | Auto-purge after 30 days. |
 
-### 2.6 `MatchingMetadata` (TTL: 30 minutes or upon match)
+### 2.6 `MatchingMetadata` *(Phase 5 Decision: Kept In-Memory Only — NOT Persisted in MongoDB)*
+> For maximum privacy in the single-process MVP, active semantic embeddings are stored strictly in bounded server-side memory (`SemanticMatchingService`, 15 min TTL, max 500 entries) and cleared immediately on match, cancel, disconnect, or session close. Raw concern text is never stored.
 Temporary semantic vector record used only while a user is waiting in the match queue.
 
 | Field | Type | Required | Purpose |

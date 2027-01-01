@@ -207,8 +207,8 @@ flowchart TD
 | Area | Existing | Proposed |
 |---|---|---|
 | Gemini calls | Direct from browser (`VITE_GEMINI_API_KEY`) | Server-side `aiOrchestrator.js` only |
-| Safety checks | Client-side regex (broken Telugu) + Gemini | Server-side Tier 1 rules + Tier 2 Gemini classifier |
-| Matching | In-memory exact `topic` equality | Topic baseline + optional embedding similarity |
+| Safety checks | Client-side regex (broken Telugu) + Gemini | Server-side 3-layer engine: Layer 1 `safetyRules.js` + Layer 2 `safetyClassifier.js` + Layer 3 `safetyDecisionEngine.js` *(Phase 4 implemented; live Gemini pending `.env`)* |
+| Matching | In-memory exact `topic` equality | Exact topic baseline + optional in-memory semantic embeddings (`embeddingService.js` + `semanticMatchingService.js`, Phase 5 implemented; live Gemini pending `.env`) |
 | Voice STT | Browser Web Speech API only | Backend Whisper proxy + browser fallback *(Phase 3 backend proxy & MediaRecorder implemented; see `MULTILINGUAL_AND_VOICE.md`)* |
 | Persistence | None (in-memory `Map`) | MongoDB Atlas with TTL indexes (Redis adapter later) |
 | Auth & Abuse | None | Server-signed ephemeral JWT/opaque token + rate limits + report/block |

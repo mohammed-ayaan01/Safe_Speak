@@ -75,7 +75,8 @@
 - [ ] Configure MongoDB TTL indexes on `AnonymousSessions`, `ChatRooms`, `MatchingMetadata`, and `UserPreferences` so expired records purge automatically.
 - [ ] **Default MVP policy:** Ephemeral-by-default messages (do **not** persist peer chat message bodies unless explicitly needed and consented to; relay in memory via Socket.IO).
 - [x] Raw audio uploaded for Whisper transcription must be processed in memory (`express.raw` + Node `FormData`/`Blob` in `server/routes/audio.js` & `server/services/sttService.js`) and **never stored**.
-- [ ] Anonymized `SafetyEvents` (category, severity, timestamp — no raw message body by default) retained for bounded review window (e.g., 30 days).
+- [x] Active Phase 5 semantic embeddings live strictly in bounded server-side memory (`SemanticMatchingService`, 15 min TTL, max 500 entries) and are cleared on match, cancel, disconnect, or session close. Raw concern descriptions are never stored or logged.
+- [x] Anonymized `SafetyEvents` (`category`, `severity`, `severityLevel`, `confidenceBand`, `classificationStatus`, `actionTaken`, `detectedBy`, `detectorVersion`, `language`, `expiresAt` — no raw message body, transcript, audio, or token) retained for bounded 30-day TTL window.
 
 ### 2.11 Encryption in Transit and at Rest
 - [ ] **In transit:** TLS 1.2+ for HTTPS REST, WSS for Socket.IO, TLS for MongoDB Atlas and external AI API calls.

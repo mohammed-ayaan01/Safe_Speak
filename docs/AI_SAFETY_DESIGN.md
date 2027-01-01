@@ -101,7 +101,7 @@ When `selfHarm` severity is `medium` or `high`:
 
 ## 5. AI Safety Testing Plan (Phase 2+)
 
-> **Phase 3 Preservation Note:** Existing Tier 1 deterministic safety screening runs on the original message **before** translation, and voice transcriptions return to the user's input box so sending passes through the exact same validation and safety pipeline. Phase 4's advanced AI safety classifier is not yet implemented.
+> **Phase 4 Implementation Note:** Implemented via `safetyRules.js` (Layer 1), `safetyClassifier.js` (Layer 2), `safetyDecisionEngine.js` (Layer 3), and `crisisInterventionService.js`. Severity Levels 0–3 (`SAFE`, `LOW_CONCERN`, `ELEVATED_CONCERN`, `HIGH_RISK`) separate classification from intervention. Crisis resources are region-configurable (`IN` includes Tele-MANAS `14416` and ERSS `112`; unknown region defaults to global guidance without assuming India). **Limitations:** Not clinically validated; cannot predict suicide or determine intent with certainty; never claims a human moderator or emergency service was notified; live Gemini classification requires `GEMINI_API_KEY`.
 
 Before releasing safety features, maintain an automated regression suite containing:
 - **Positive crisis cases** across English, Hindi, Telugu (including `చనిపోవాలి`), Tamil, and Hinglish.

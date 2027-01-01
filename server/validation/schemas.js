@@ -60,6 +60,10 @@ export const SocketLanguageSchema = z.object({
   language: LanguageSchema,
 });
 
+export const SocketSemanticMatchSchema = z.object({
+  concernText: z.string().trim().max(280).optional().default(''),
+});
+
 export const SocketReportSchema = z.object({
   category: z.enum(['self_harm', 'harassment', 'medical_risk', 'spam', 'other']).default('harassment'),
 });
